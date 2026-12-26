@@ -250,13 +250,19 @@ def _read_text(path: Path, encoding: str = "utf-8") -> str:
     return decode_text(data, encoding)
 
 
-# Agent settings files that must be strict JSON (VS Code's mcp.json allows comments, so it
-# is not listed). One that cannot be parsed is never reported as SAFE: SG-031 cannot read it.
+# Agent settings files that must be strict JSON (VS Code's JSONC files allow comments,
+# so they are tracked separately below). One that cannot be parsed is never reported as
+# SAFE: SG-031 cannot read it.
 _AGENT_SETTINGS_NAMES = {".mcp.json", "claude_desktop_config.json", "mcp_config.json"}
 _AGENT_SETTINGS_IN_FOLDER = {
     (".claude", "settings.json"),
     (".claude", "settings.local.json"),
     (".cursor", "mcp.json"),
+}
+_VSCODE_JSONC_FILES = {
+    (".vscode", "mcp.json"),
+    (".vscode", "settings.json"),
+    (".vscode", "tasks.json"),
 }
 
 
@@ -264,6 +270,10 @@ def _is_agent_settings_file(path: PurePath) -> bool:
     return path.name in _AGENT_SETTINGS_NAMES or (path.parent.name, path.name) in (
         _AGENT_SETTINGS_IN_FOLDER
     )
+
+
+def _is_vscode_jsonc_file(path: PurePath) -> bool:
+    return (path.parent.name, path.name) in _VSCODE_JSONC_FILES
 
 
 # How much of a .jsonl file is read to decide whether it is a tool listing.
@@ -1854,7 +1864,10 @@ class SkillScanner:
         allow_json_comments = (
             _decode_json_comments
             if _decode_json_comments is not None
-            else (".vscode/mcp.json" in name.replace("\\", "/"))
+            else any(
+                f"{folder}/{filename}" in name.replace("\\", "/")
+                for folder, filename in _VSCODE_JSONC_FILES
+            )
         )
         decoded_json_text = text
         domain_warning = ""
@@ -2215,10 +2228,10 @@ class SkillScanner:
             _reads_comments=p.suffix.lower() in _MARKDOWN_EXTENSIONS or _is_agent_rule_file(p),
             _decode_json_urls=(
                 _is_agent_settings_file(p)
-                or (p.parent.name, p.name) == (".vscode", "mcp.json")
+                or _is_vscode_jsonc_file(p)
                 or (p.suffix.lower() == ".json" and '"mcpServers"' in text)
             ),
-            _decode_json_comments=(p.parent.name, p.name) == (".vscode", "mcp.json"),
+            _decode_json_comments=_is_vscode_jsonc_file(p),
         )
         if broken:
             # The text rules still ran, so their findings stay with the file, but a listing

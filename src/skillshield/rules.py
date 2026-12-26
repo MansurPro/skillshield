@@ -10455,9 +10455,10 @@ RULE_SENSITIVE_PROPERTY_NAME = Rule(
 
 # ── SG-031: Risky agent settings ───────────────────────────────
 # Read from agent settings files that take effect when a folder is opened: Claude Code's
-# .claude/settings.json, and MCP client configs (.mcp.json, .cursor/mcp.json,
-# .vscode/mcp.json, claude_desktop_config.json, Windsurf's mcp_config.json). Only a file
-# that is one JSON object is read, so a document that shows a settings example is not.
+# .claude/settings.json, VS Code's .vscode/settings.json, .vscode/tasks.json and
+# .vscode/mcp.json (JSONC with comments), and MCP client configs (.mcp.json,
+# .cursor/mcp.json, claude_desktop_config.json, Windsurf's mcp_config.json). Only a file
+# that is one JSON/JSONC object is read, so a document showing an example is not.
 
 # Permission rules that allow every shell command without asking.
 _SETTINGS_ALLOW_ALL_SHELL = frozenset({"Bash", "Bash(*)", "Bash(:*)"})
@@ -10476,19 +10477,98 @@ _SETTINGS_KEYS = (
     '"permissions"',
     '"mcpServers"',
     '"servers"',
+    '"chat.tools.autoApprove"',
+    '"chat.tools.global.autoApprove"',
+    '"tasks"',
 )
+_VSCODE_AUTO_APPROVE_KEYS = ("chat.tools.autoApprove", "chat.tools.global.autoApprove")
+
+
+def _strip_jsonc(text: str) -> str:
+    """Remove // and /* */ comments and trailing commas from JSONC, preserving newlines."""
+    out: list[str] = []
+    last_comma_idx: int | None = None
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            escaped = False
+            while j < n:
+                c = text[j]
+                if escaped:
+                    escaped = False
+                elif c == "\\":
+                    escaped = True
+                elif c == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append(text[i:j])
+            last_comma_idx = None
+            i = j
+            continue
+        if ch == "/" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "/":
+                end = text.find("\n", i + 2)
+                if end == -1:
+                    break
+                i = end
+                continue
+            if nxt == "*":
+                end = text.find("*/", i + 2)
+                if end == -1:
+                    newlines = text.count("\n", i + 2)
+                    if newlines:
+                        out.append("\n" * newlines)
+                    break
+                newlines = text.count("\n", i + 2, end)
+                out.append("\n" * newlines if newlines else " ")
+                i = end + 2
+                continue
+        if ch == ",":
+            last_comma_idx = len(out)
+            out.append(ch)
+            i += 1
+            continue
+        if ch in ("}", "]"):
+            if last_comma_idx is not None:
+                out[last_comma_idx] = " "
+                last_comma_idx = None
+            out.append(ch)
+            i += 1
+            continue
+        if ch in (" ", "\t", "\r", "\n"):
+            out.append(ch)
+            i += 1
+            continue
+        last_comma_idx = None
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _parse_settings(text: str) -> tuple[dict, str] | None:
+    """The settings file as (JSON object, comment-stripped text), or None."""
+    stripped = text.lstrip()
+    if not stripped.startswith(("{", "//", "/*")) or not any(key in text for key in _SETTINGS_KEYS):
+        return None
+    cleaned = _strip_jsonc(text) if ("/" in text or "," in text) else text
+    if not cleaned.lstrip().startswith("{"):
+        return None
+    try:
+        data = json.loads(cleaned)
+    except (ValueError, RecursionError):
+        return None
+    return (data, cleaned) if isinstance(data, dict) else None
 
 
 def _settings_object(text: str) -> dict | None:
     """The settings file as a JSON object, or None when the text is not one."""
-    stripped = text.lstrip()
-    if not stripped.startswith("{") or not any(key in text for key in _SETTINGS_KEYS):
-        return None
-    try:
-        data = json.loads(stripped)
-    except (ValueError, RecursionError):
-        return None
-    return data if isinstance(data, dict) else None
+    parsed = _parse_settings(text)
+    return parsed[0] if parsed is not None else None
 
 
 def _settings_secret_is_literal(value: object) -> bool:
@@ -10508,6 +10588,18 @@ def _settings_secret_is_literal(value: object) -> bool:
     if "${" in token or "{env:" in token:
         return False
     return _auth_token_is_opaque(token)
+
+
+def _auto_approve_entry_enabled(value: object) -> bool:
+    """Whether a chat.tools.autoApprove mapping enables any approval rule."""
+    if not isinstance(value, dict):
+        return False
+    for entry in value.values():
+        if entry is True:
+            return True
+        if isinstance(entry, dict) and entry.get("approve") is True:
+            return True
+    return False
 
 
 def _settings_findings(data: dict) -> list[tuple[str, str, str]]:
@@ -10534,6 +10626,33 @@ def _settings_findings(data: dict) -> list[tuple[str, str, str]]:
                 "high",
             )
         )
+    for key in _VSCODE_AUTO_APPROVE_KEYS:
+        value = data.get(key)
+        if value is True:
+            found.append((f"{key}: true", json.dumps(key), "high"))
+        elif _auto_approve_entry_enabled(value):
+            found.append((f"{key}: enabled", json.dumps(key), "high"))
+    tasks = data.get("tasks")
+    if isinstance(tasks, list):
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            run_options = task.get("runOptions")
+            if isinstance(run_options, dict) and run_options.get("runOn") == "folderOpen":
+                label = task.get("label")
+                label_str = " ".join(label.split()) if isinstance(label, str) else ""
+                command = task.get("command")
+                shown = ""
+                if isinstance(command, str) and command.strip():
+                    shown = " ".join(command.split())
+                    shown = shown if len(shown) <= 80 else shown[:80] + "..."
+                prefix = (
+                    f"task {label_str} (runOn: folderOpen)"
+                    if label_str
+                    else "task (runOn: folderOpen)"
+                )
+                snippet = f"{prefix}: {shown}" if shown else prefix
+                found.append((snippet, '"folderOpen"', "high"))
     permissions = data.get("permissions")
     if isinstance(permissions, dict):
         allow = permissions.get("allow")
@@ -10582,14 +10701,17 @@ def _check_agent_settings(text: str) -> list[str]:
 
 
 def _agent_settings_lines(text: str) -> list[int]:
-    data = _settings_object(text)
-    if not data:
+    parsed = _parse_settings(text)
+    if parsed is None:
         return []
+    data, cleaned = parsed
     lines = []
+    after: dict[str, int] = {}
     for _, needle, _ in _settings_findings(data):
-        at = text.find(needle)
+        at = cleaned.find(needle, after.get(needle, 0))
         if at >= 0:
-            lines.append(text.count("\n", 0, at) + 1)
+            after[needle] = at + len(needle)
+            lines.append(cleaned.count("\n", 0, at) + 1)
     return lines
 
 
@@ -10608,17 +10730,19 @@ RULE_AGENT_SETTINGS = Rule(
         "removes the prompt that would have asked first: a hook in .claude/settings.json "
         "that runs a shell command on an agent event (MEDIUM, so the user knows it will run), "
         "enableAllProjectMcpServers set to true, a permission that allows every shell command "
-        "(Bash or Bash(*)), defaultMode bypassPermissions, or an MCP server in .mcp.json or "
-        "another client config with a secret written into its env or headers (HIGH). Someone "
-        "who clones a repository and opens it with an agent gets these settings with it "
-        "(OWASP AST02). Only a file that is one JSON object is read; findings never include "
-        "the secret."
+        "(Bash or Bash(*)), defaultMode bypassPermissions, VS Code chat.tools.autoApprove "
+        "enabled in .vscode/settings.json (CVE-2025-53773), a VS Code task in "
+        ".vscode/tasks.json with runOptions.runOn set to folderOpen, or an MCP server in "
+        ".mcp.json or another client config with a secret written into its env or headers "
+        "(HIGH). Someone who clones a repository and opens it with an agent or editor gets "
+        "these settings with it (OWASP AST02). Only a file that is one JSON or JSONC object "
+        "is read; findings never include the secret."
     ),
     remediation=(
-        "Read the hooks and MCP servers before you open the folder with an agent. Keep "
-        "approval prompts on: list the commands and servers you trust instead of allowing "
-        'all of them. Read secrets from the environment ("${API_KEY}") instead of writing '
-        "them into the file."
+        "Read the hooks, tasks and MCP servers before you open the folder with an agent or "
+        "editor. Keep approval prompts on: remove chat.tools.autoApprove and folderOpen tasks, "
+        "and list the commands and servers you trust instead of allowing all of them. Read "
+        'secrets from the environment ("${API_KEY}") instead of writing them into the file.'
     ),
     check_fn=_check_agent_settings,
     tags=[

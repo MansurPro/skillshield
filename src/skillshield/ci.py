@@ -38,6 +38,7 @@ from skillshield.rules import Severity, _escape_control_characters
 from skillshield.sarif import report_to_sarif
 from skillshield.scanner import (
     COMPILED_PYTHON_EXTENSIONS,
+    LISTING_EXTENSIONS,
     SKILL_EXTENSIONS,
     SkillScanner,
     _dir_is_skipped,
@@ -89,9 +90,15 @@ def _display_path(path: Path, workspace: Path) -> str:
 
 def _scan_identity(path: Path) -> tuple[Path, str]:
     """Identity for deduplication: resolved target plus how the file is scanned."""
-    if path.suffix.lower() in COMPILED_PYTHON_EXTENSIONS:
+    suffix = path.suffix.lower()
+    if suffix in COMPILED_PYTHON_EXTENSIONS:
         return (_normalised(path), "compiled")
-    return (_normalised(path), archive_kind(path.name))
+    archive = archive_kind(path.name)
+    if archive:
+        return (_normalised(path), archive)
+    if suffix in LISTING_EXTENSIONS:
+        return (_normalised(path), "listing")
+    return (_normalised(path), "")
 
 
 def _is_scanned(path: Path, root: Path) -> bool:

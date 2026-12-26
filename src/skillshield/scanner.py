@@ -117,7 +117,12 @@ def _is_utf8_text_bytes(data: bytes) -> bool:
 
 
 def _in_script_dir(path: PurePath, base: PurePath | None = None) -> bool:
-    """Whether path sits inside a scripts/ or bin/ folder below base."""
+    """Whether path sits inside a scripts/ or bin/ folder below base.
+
+    Only directories below ``base`` count; the name of ``base`` itself does not
+    count, so scanning a folder named ``scripts`` or ``bin`` directly does not
+    select extensionless files at its root.
+    """
     if base is not None:
         try:
             parts = path.relative_to(base).parts[:-1]
@@ -143,21 +148,26 @@ def _is_extensionless_script(path: Path, base: Path | None = None) -> bool:
     """Whether an extensionless file should be scanned as a script.
 
     A file starting with ``#!`` (and no NUL byte in its header) is scanned
-    anywhere in the tree. Inside ``scripts/`` or ``bin/``, an extensionless
+    anywhere in the tree. Inside a ``scripts/`` or ``bin/`` directory below
+    ``base`` (the name of ``base`` itself does not count), an extensionless
     file without ``#!`` is also scanned when it is valid UTF-8 text without
     NUL bytes and within the size limit (#417).
+
+    If an existing file inside ``scripts/`` or ``bin/`` cannot be opened, this
+    returns ``True`` so ``scan_file`` reports the read error instead of
+    silently leaving the file unscanned.
     """
     if path.suffix:
         return False
     if _is_shebang_script(path):
         return True
-    if not _in_script_dir(path, base):
+    if not _in_script_dir(path, base) or not path.is_file():
         return False
     try:
         with path.open("rb") as stream:
             data = stream.read(_MAX_EXTENSIONLESS_SCRIPT_BYTES + 1)
     except OSError:
-        return False
+        return True
     if len(data) > _MAX_EXTENSIONLESS_SCRIPT_BYTES:
         return False
     return _is_utf8_text_bytes(data)

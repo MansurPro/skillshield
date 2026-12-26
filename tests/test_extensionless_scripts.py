@@ -156,9 +156,10 @@ def test_ci_scan_identity_distinguishes_listing_from_plain_text(tmp_path):
     listing_jsonl = _write(tmp_path / "z.jsonl", MCP_LISTING_JSON)
 
     assert _scan_identity(plain)[1] == ""
-    assert _scan_identity(listing_json)[1] == "listing"
-    assert _scan_identity(listing_jsonl)[1] == "listing"
+    assert _scan_identity(listing_json)[1] == "listing.json"
+    assert _scan_identity(listing_jsonl)[1] == "listing.jsonl"
     assert _scan_identity(plain) != _scan_identity(listing_json)
+    assert _scan_identity(listing_json) != _scan_identity(listing_jsonl)
     assert _scan_identity(listing_json) == _scan_identity(listing_json)
 
 
@@ -168,13 +169,17 @@ def test_ci_extensionless_symlink_to_json_does_not_suppress_listing_scan(tmp_pat
     extless_link.parent.mkdir(parents=True, exist_ok=True)
     same_mode_link = tmp_path / "b" / "copy.json"
     same_mode_link.parent.mkdir(parents=True, exist_ok=True)
+    jsonl_link = tmp_path / "a" / "alias.jsonl"
+    jsonl_link.parent.mkdir(parents=True, exist_ok=True)
     try:
         extless_link.symlink_to(target)
         same_mode_link.symlink_to(target)
+        jsonl_link.symlink_to(target)
     except OSError:
         pytest.skip("symlinks are not available")
 
     assert _scan_identity(extless_link) != _scan_identity(target)
+    assert _scan_identity(jsonl_link) != _scan_identity(target)
     assert _scan_identity(same_mode_link) == _scan_identity(target)
 
     results, missing, _unscanned = _scan_paths(["."], tmp_path)
@@ -182,6 +187,38 @@ def test_ci_extensionless_symlink_to_json_does_not_suppress_listing_scan(tmp_pat
     by_name = {r.skill_name: r for r in results}
     assert "a/scripts/install" in by_name
     # Same-mode .json files deduplicate to one listing scan, which still runs SG-101.
+    json_results = [r for r in results if r.skill_name.endswith(".json")]
+    assert len(json_results) == 1
+    assert any(f.rule_id == "SG-101" for f in json_results[0].findings)
+
+
+def test_ci_in_directory_dedupe_and_distinct_listing_modes(tmp_path, monkeypatch):
+    from skillshield import ci
+
+    extless = _write(tmp_path / "a" / "scripts" / "install", MCP_LISTING_JSON)
+    copy_json = _write(tmp_path / "b" / "copy.json", MCP_LISTING_JSON)
+    alias_jsonl = _write(tmp_path / "a" / "alias.jsonl", MCP_LISTING_JSON)
+    target = _write(tmp_path / "z.json", MCP_LISTING_JSON)
+
+    aliases = {extless.resolve(), copy_json.resolve(), alias_jsonl.resolve(), target.resolve()}
+    resolved_target = target.resolve()
+    original_normalised = ci._normalised
+
+    def fake_normalised(path: Path) -> Path:
+        resolved = original_normalised(path)
+        return resolved_target if resolved in aliases else resolved
+
+    monkeypatch.setattr(ci, "_normalised", fake_normalised)
+
+    assert _scan_identity(extless) != _scan_identity(target)
+    assert _scan_identity(alias_jsonl) != _scan_identity(target)
+    assert _scan_identity(copy_json) == _scan_identity(target)
+
+    results, missing, _unscanned = _scan_paths(["."], tmp_path)
+    assert missing == []
+    by_name = {r.skill_name: r for r in results}
+    assert "a/scripts/install" in by_name
+    # b/copy.json and z.json share ("listing.json", resolved_target) -> scanned once.
     json_results = [r for r in results if r.skill_name.endswith(".json")]
     assert len(json_results) == 1
     assert any(f.rule_id == "SG-101" for f in json_results[0].findings)

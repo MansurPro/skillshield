@@ -97,7 +97,7 @@ def _scan_identity(path: Path) -> tuple[Path, str]:
     if archive:
         return (_normalised(path), archive)
     if suffix in LISTING_EXTENSIONS:
-        return (_normalised(path), "listing")
+        return (_normalised(path), f"listing{suffix}")
     return (_normalised(path), "")
 
 
@@ -206,7 +206,10 @@ def _scan_paths(
             missing.append(raw)
             continue
         for f in files:
-            scanned.add(_scan_identity(f))
+            identity = _scan_identity(f)
+            if identity in scanned:
+                continue
+            scanned.add(identity)
             result = scanner.scan_file(f)
             # Name the file as it was submitted, not by the target of a symlink.
             display = p / f.relative_to(key) if directory else f

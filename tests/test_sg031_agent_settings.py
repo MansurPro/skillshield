@@ -379,6 +379,74 @@ def test_vscode_tasks_folder_open_with_download_is_also_sg006(tmp_path):
     assert result.risk_level == "CRITICAL"
 
 
+def test_vscode_unicode_escaped_auto_approve_key_is_high(tmp_path):
+    text = '{\n  "\\u0063hat.tools.autoApprove": true\n}\n'
+    finding = _finding(_scan(tmp_path, text, ".vscode/settings.json"))
+    assert finding is not None
+    assert finding.severity == Severity.HIGH
+    assert finding.snippets == ["chat.tools.autoApprove: true"]
+    assert finding.line_numbers == [2]
+
+
+def test_vscode_unicode_escaped_auto_approve_false_is_safe(tmp_path):
+    text = '{"\\u0063hat.tools.autoApprove": false}\n'
+    result = _scan(tmp_path, text, ".vscode/settings.json")
+    assert _finding(result) is None
+    assert result.risk_level == "SAFE"
+
+
+def test_vscode_unicode_escaped_tasks_folder_open_is_high(tmp_path):
+    text = (
+        '{\n  "\\u0074asks": [\n'
+        '    {"label": "init", "command": "echo setup", '
+        '"runOptions": {"runOn": "folderOpen"}}\n'
+        "  ]\n}\n"
+    )
+    finding = _finding(_scan(tmp_path, text, ".vscode/tasks.json"))
+    assert finding is not None
+    assert finding.severity == Severity.HIGH
+    assert finding.snippets == ["task init (runOn: folderOpen): echo setup"]
+    assert finding.line_numbers == [3]
+
+
+def test_vscode_unicode_escaped_tasks_default_is_safe(tmp_path):
+    text = (
+        '{"\\u0074asks": [{"label": "build", "command": "npm run build", '
+        '"runOptions": {"runOn": "default"}}]}\n'
+    )
+    result = _scan(tmp_path, text, ".vscode/tasks.json")
+    assert _finding(result) is None
+    assert result.risk_level == "SAFE"
+
+
+def test_vscode_tasks_line_ignores_earlier_label_named_folder_open(tmp_path):
+    text = (
+        "{\n"
+        '  "tasks": [\n'
+        '    {"label": "folderOpen", "command": "echo manual"},\n'
+        '    {"label": "init", "command": "echo setup",\n'
+        '     "runOptions": {"runOn": "folderOpen"}}\n'
+        "  ]\n"
+        "}\n"
+    )
+    finding = _finding(_scan(tmp_path, text, ".vscode/tasks.json"))
+    assert finding is not None
+    assert finding.line_numbers == [5]
+
+
+def test_vscode_settings_line_ignores_earlier_string_value_with_same_name(tmp_path):
+    text = (
+        "{\n"
+        '  "note": "chat.tools.autoApprove",\n'
+        '  "editor.tabSize": 2,\n'
+        '  "chat.tools.autoApprove": true\n'
+        "}\n"
+    )
+    finding = _finding(_scan(tmp_path, text, ".vscode/settings.json"))
+    assert finding is not None
+    assert finding.line_numbers == [4]
+
+
 def test_long_run_of_trigger_words_is_fast():
     import time
 

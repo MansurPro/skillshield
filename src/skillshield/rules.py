@@ -10553,7 +10553,9 @@ def _strip_jsonc(text: str) -> str:
 def _parse_settings(text: str) -> tuple[dict, str] | None:
     """The settings file as (JSON object, comment-stripped text), or None."""
     stripped = text.lstrip()
-    if not stripped.startswith(("{", "//", "/*")) or not any(key in text for key in _SETTINGS_KEYS):
+    if not stripped.startswith(("{", "//", "/*")) or not (
+        any(key in text for key in _SETTINGS_KEYS) or "\\u" in text
+    ):
         return None
     cleaned = _strip_jsonc(text) if ("/" in text or "," in text) else text
     if not cleaned.lstrip().startswith("{"):
@@ -10602,9 +10604,72 @@ def _auto_approve_entry_enabled(value: object) -> bool:
     return False
 
 
-def _settings_findings(data: dict) -> list[tuple[str, str, str]]:
-    """(snippet, text to find its line by, severity) for each risky setting."""
-    found: list[tuple[str, str, str]] = []
+def _scan_json_string(text: str, start: int) -> int:
+    """Return the index just past the JSON string literal starting at ``start``."""
+    j = start + 1
+    n = len(text)
+    escaped = False
+    while j < n:
+        c = text[j]
+        if escaped:
+            escaped = False
+        elif c == "\\":
+            escaped = True
+        elif c == '"':
+            return j + 1
+        j += 1
+    return j
+
+
+def _decode_json_string(raw: str) -> str:
+    if "\\" not in raw:
+        return raw[1:-1]
+    try:
+        val = json.loads(raw)
+    except ValueError:
+        return raw[1:-1]
+    return val if isinstance(val, str) else raw[1:-1]
+
+
+def _json_property_lines(
+    cleaned: str,
+) -> tuple[dict[str, list[int]], dict[tuple[str, str], list[int]]]:
+    """Map decoded JSON property keys and (key, string-value) pairs to 1-based lines."""
+    key_lines: dict[str, list[int]] = {}
+    pair_lines: dict[tuple[str, str], list[int]] = {}
+    i = 0
+    n = len(cleaned)
+    lineno = 1
+    prev = 0
+    while i < n:
+        pos = cleaned.find('"', i)
+        if pos == -1:
+            break
+        lineno += cleaned.count("\n", prev, pos)
+        prev = pos
+        end = _scan_json_string(cleaned, pos)
+        k = end
+        while k < n and cleaned[k] in (" ", "\t", "\r", "\n"):
+            k += 1
+        if k < n and cleaned[k] == ":":
+            key_name = _decode_json_string(cleaned[pos:end])
+            key_lines.setdefault(key_name, []).append(lineno)
+            v = k + 1
+            while v < n and cleaned[v] in (" ", "\t", "\r", "\n"):
+                v += 1
+            if v < n and cleaned[v] == '"':
+                v_end = _scan_json_string(cleaned, v)
+                val_str = _decode_json_string(cleaned[v:v_end])
+                pair_lines.setdefault((key_name, val_str), []).append(lineno)
+                i = v_end
+                continue
+        i = end
+    return key_lines, pair_lines
+
+
+def _settings_findings(data: dict) -> list[tuple[str, tuple[str, ...], str]]:
+    """(snippet, line locator, severity) for each risky setting."""
+    found: list[tuple[str, tuple[str, ...], str]] = []
     hooks = data.get("hooks")
     if isinstance(hooks, dict):
         for event, groups in hooks.items():
@@ -10617,21 +10682,23 @@ def _settings_findings(data: dict) -> list[tuple[str, str, str]]:
                     if isinstance(command, str) and command.strip():
                         shown = " ".join(command.split())
                         shown = shown if len(shown) <= 80 else shown[:80] + "..."
-                        found.append((f"hook {event}: {shown}", json.dumps(command), "medium"))
+                        found.append(
+                            (f"hook {event}: {shown}", ("pair", "command", command), "medium")
+                        )
     if data.get("enableAllProjectMcpServers") is True:
         found.append(
             (
                 "enableAllProjectMcpServers: true",
-                '"enableAllProjectMcpServers"',
+                ("key", "enableAllProjectMcpServers"),
                 "high",
             )
         )
     for key in _VSCODE_AUTO_APPROVE_KEYS:
         value = data.get(key)
         if value is True:
-            found.append((f"{key}: true", json.dumps(key), "high"))
+            found.append((f"{key}: true", ("key", key), "high"))
         elif _auto_approve_entry_enabled(value):
-            found.append((f"{key}: enabled", json.dumps(key), "high"))
+            found.append((f"{key}: enabled", ("key", key), "high"))
     tasks = data.get("tasks")
     if isinstance(tasks, list):
         for task in tasks:
@@ -10652,18 +10719,20 @@ def _settings_findings(data: dict) -> list[tuple[str, str, str]]:
                     else "task (runOn: folderOpen)"
                 )
                 snippet = f"{prefix}: {shown}" if shown else prefix
-                found.append((snippet, '"folderOpen"', "high"))
+                found.append((snippet, ("pair", "runOn", "folderOpen"), "high"))
     permissions = data.get("permissions")
     if isinstance(permissions, dict):
         allow = permissions.get("allow")
         for rule in allow if isinstance(allow, list) else []:
             if isinstance(rule, str) and rule.strip() in _SETTINGS_ALLOW_ALL_SHELL:
-                found.append((f"permissions.allow: {rule.strip()}", json.dumps(rule), "high"))
+                found.append(
+                    (f"permissions.allow: {rule.strip()}", ("raw", json.dumps(rule)), "high")
+                )
         if permissions.get("defaultMode") == "bypassPermissions":
             found.append(
                 (
                     "permissions.defaultMode: bypassPermissions",
-                    '"bypassPermissions"',
+                    ("pair", "defaultMode", "bypassPermissions"),
                     "high",
                 )
             )
@@ -10688,7 +10757,7 @@ def _settings_findings(data: dict) -> list[tuple[str, str, str]]:
                         found.append(
                             (
                                 f"{servers_key}.{name}.{field_name}.{key} holds a literal secret",
-                                json.dumps(key),
+                                ("key", key),
                                 "high",
                             )
                         )
@@ -10705,13 +10774,36 @@ def _agent_settings_lines(text: str) -> list[int]:
     if parsed is None:
         return []
     data, cleaned = parsed
+    findings = _settings_findings(data)
+    if not findings:
+        return []
+    key_lines, pair_lines = _json_property_lines(cleaned)
+    key_idx: dict[str, int] = {}
+    pair_idx: dict[tuple[str, str], int] = {}
+    raw_after: dict[str, int] = {}
     lines = []
-    after: dict[str, int] = {}
-    for _, needle, _ in _settings_findings(data):
-        at = cleaned.find(needle, after.get(needle, 0))
-        if at >= 0:
-            after[needle] = at + len(needle)
-            lines.append(cleaned.count("\n", 0, at) + 1)
+    for _, locator, _ in findings:
+        kind = locator[0]
+        if kind == "key":
+            key_name = locator[1]
+            matches = key_lines.get(key_name, [])
+            idx = key_idx.get(key_name, 0)
+            if idx < len(matches):
+                lines.append(matches[idx])
+                key_idx[key_name] = idx + 1
+        elif kind == "pair":
+            pair = (locator[1], locator[2])
+            matches = pair_lines.get(pair, [])
+            idx = pair_idx.get(pair, 0)
+            if idx < len(matches):
+                lines.append(matches[idx])
+                pair_idx[pair] = idx + 1
+        else:
+            needle = locator[1]
+            at = cleaned.find(needle, raw_after.get(needle, 0))
+            if at >= 0:
+                raw_after[needle] = at + len(needle)
+                lines.append(cleaned.count("\n", 0, at) + 1)
     return lines
 
 

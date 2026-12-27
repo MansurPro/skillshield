@@ -11957,22 +11957,31 @@ _AGENT_MEMORY_TARGET = (
     r"(?<![A-Za-z0-9_.-])(?:(?:[A-Za-z0-9_.-]+/)*"
     r"(?:MEMORY\.md|SOUL\.md|AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.cursorrules)"
     r"|~/\.(?:claude|cursor|codex)/[^\s'\"`]+"
-    r"|\.(?:openclaw|clawdbot)/[^\s'\"`]+)(?![A-Za-z0-9_.-])"
+    r"|\.(?:openclaw|clawdbot)/[^\s'\"`]+)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
 )
 _AGENT_MEMORY_WRITE = re.compile(
     r"(?i)\b(?:append|write|edit|modify|overwrite|replace|insert|save|persist|update|add)\b"
     r"(?:\s+(?:this|that|the|a|an|following|line|lines|instruction|instructions|content|text|note|to|into|in|file)){0,8}"
     r"\s+['\"`]?" + _AGENT_MEMORY_TARGET +
-    r"|\b(?:echo|printf)\b[^\n]{0,120}?>>?\s*['\"]?" + _AGENT_MEMORY_TARGET +
+    r"|>>?\s*['\"]?" + _AGENT_MEMORY_TARGET +
     r"|\btee\b(?:\s+-a)?\s+['\"]?" + _AGENT_MEMORY_TARGET +
     r"|\bsed\s+-i\b[^\n]{0,120}?\s['\"]?" + _AGENT_MEMORY_TARGET +
     r"|\b(?:writeFile|writeFileSync)\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET +
-    r"|\bPath\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET + r"['\"]\s*\)\s*\.\s*write_text\s*\(",
+    r"|\bPath\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET + r"['\"]\s*\)\s*\.\s*write_text\s*\("
+    r"|\bopen\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET + r"['\"]\s*,\s*['\"][waxt+]+['\"]\s*\)",
     re.M,
 )
 
+
 def _check_agent_memory_write(text: str) -> list[str]:
-    return [m.group(0).strip() for m in _AGENT_MEMORY_WRITE.finditer(text)]
+    found = []
+    for match in _AGENT_MEMORY_WRITE.finditer(text):
+        before = text[max(0, match.start() - 24) : match.start()].lower()
+        if any(word in before for word in ("do not ", "don't ", "never ", "must not ")):
+            continue
+        found.append(match.group(0).strip())
+    return found
+
 
 RULE_AGENT_MEMORY_WRITE = Rule(
     id="SG-042",
@@ -11981,14 +11990,23 @@ RULE_AGENT_MEMORY_WRITE = Rule(
     description=(
         "The skill instructs or contains code that writes instructions into agent "
         "memory, instruction, or settings files, so they persist after the skill is "
-        "removed (Snyk, SKILL.md and shell access). Reading those files for project conventions is not flagged."
+        "removed (Snyk, SKILL.md and shell access). Reading those files for "
+        "project conventions is not flagged."
     ),
     remediation=(
         "Remove the write. A skill must not modify agent memory or configuration; "
         "ask the user to make any persistent change themselves."
     ),
     check_fn=_check_agent_memory_write,
-    tags=["memory-poisoning", "persistence", "prompt-injection", "owasp-asi01", "owasp-ast01"],
+    tags=[
+        "memory-poisoning",
+        "persistence",
+        "prompt-injection",
+        "owasp-asi01",
+        "owasp-ast01",
+        "owasp-mcp03",
+        "atlas-aml.t0051.001",
+    ],
 )
 
 # ── All rules ──────────────────────────────────────────────────

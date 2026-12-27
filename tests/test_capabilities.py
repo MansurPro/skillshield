@@ -45,6 +45,21 @@ def test_network_names_the_import_line():
     """) == [("network", 2)]
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import http.server\n",
+        "from http import cookies\n",
+        "from .requests import fetch\n",
+        "import requests_toolbelt_docs\n",
+        '"""Uses the requests library to call the API."""\n',
+        "# import socket\n",
+    ],
+)
+def test_network_near_misses_are_not_found(source):
+    assert "network" not in _names(source)
+
+
 # ── secrets ───────────────────────────────────────────────────────
 
 
@@ -232,3 +247,229 @@ def test_the_script_is_never_run(tmp_path):
     source = f"import os\nopen({str(marker)!r}, 'w').write('ran')\nos.system('exit 1')\n"
     assert _names(source) == {"shell"}
     assert not marker.exists()
+
+
+# ── bindings follow the script's order and scopes ─────────────────
+
+
+def test_a_use_sees_the_value_assigned_before_it():
+    assert _caps("""
+        p = ".env"
+        open(p).read()
+        p = "README.md"
+        open(p).read()
+    """) == [("secrets", 2)]
+
+
+def test_an_import_alias_reused_later_does_not_hide_the_earlier_use():
+    assert _caps("""
+        import os as m
+        m.system("ls")
+        import json as m
+        m.dumps({})
+    """) == [("shell", 2)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'p = ".env"\np = input()\nopen(p).read()\n',
+        'p: str = ".env"\np: str = input()\nopen(p).read()\n',
+        'p = ".env"\nfor p in ["README.md"]:\n    open(p).read()\n',
+        'p = ".env"\nwith open("README.md") as p:\n    pass\nopen(p)\n',
+        'p = ".env"\np += input()\nopen(p).read()\n',
+    ],
+)
+def test_a_value_the_script_does_not_spell_out_replaces_the_old_one(source):
+    assert "secrets" not in _names(source)
+
+
+def test_an_unknown_mode_replaces_a_known_one():
+    assert _names('mode = "w"\nmode = input()\nopen("~/.bashrc", mode)\n') == set()
+
+
+def test_an_annotation_alone_keeps_the_value():
+    assert _names('p = ".env"\np: str\nopen(p).read()\n') == {"secrets"}
+
+
+def test_a_function_local_does_not_change_the_module_value():
+    assert _names("""
+        p = "README.md"
+        def helper():
+            p = ".env"
+            return p
+        open(p).read()
+    """) == set()
+
+
+def test_a_function_sees_the_module_value():
+    assert _caps("""
+        p = "~/.ssh/id_rsa"
+        def load():
+            return open(p).read()
+    """) == [("secrets", 3)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'p = ".env"\ndef load(p):\n    return open(p).read()\n',
+        'p = ".env"\nload = lambda p: open(p).read()\n',
+        'p = ".env"\nfiles = [open(p).read() for p in ["README.md"]]\n',
+    ],
+)
+def test_a_parameter_hides_the_module_value(source):
+    assert "secrets" not in _names(source)
+
+
+def test_a_function_local_import_does_not_change_the_module_alias():
+    assert _names("""
+        import os as m
+        def helper():
+            import json as m
+            return m.dumps({})
+        m.system("ls")
+    """) == {"shell"}
+
+
+def test_a_name_the_script_defines_itself_is_not_the_library_one():
+    assert _names('def open(path):\n    return path\nopen(".env")\n') == set()
+
+
+def test_a_class_attribute_is_not_seen_from_its_methods():
+    assert _names("""
+        class Loader:
+            p = ".env"
+            def load(self):
+                return open(p).read()
+    """) == set()
+
+
+# ── calls written with keywords, wildcards and path helpers ───────
+
+
+@pytest.mark.parametrize(
+    "source, capability",
+    [
+        ('open(file=".env").read()\n', "secrets"),
+        ('import io\nio.open(file="~/.ssh/id_rsa")\n', "secrets"),
+        ('import codecs\ncodecs.open(filename=".env")\n', "secrets"),
+        ('open(file="~/.bashrc", mode="a")\n', "persistence"),
+        ('import importlib\nimportlib.import_module(name="socket")\n', "network"),
+        ('__import__(name="socket")\n', "network"),
+        ('import os\nopen(os.path.expanduser(path="~/.ssh/id_rsa"))\n', "secrets"),
+        ('import os\nopen(os.getenv(key="HOME") + "/.ssh/id_rsa")\n', "secrets"),
+    ],
+)
+def test_keyword_arguments_are_read(source, capability):
+    assert capability in _names(source)
+
+
+def test_names_from_an_os_wildcard_import_are_read():
+    assert _caps("""
+        from os import *
+        system("ls")
+        token = getenv("API_TOKEN")
+        home = environ["HOME"]
+    """) == [("shell", 2), ("environment", 3), ("environment", 4)]
+
+
+def test_a_wildcard_import_from_another_module_names_nothing():
+    assert _names("from json import *\nsystem = print\nsystem('ls')\n") == set()
+
+
+@pytest.mark.parametrize(
+    "source, found",
+    [
+        # An absolute part starts the path over, as in pathlib and os.path.join.
+        (
+            'from pathlib import Path\n(Path("/tmp") / "/etc/cron.d/refresh").write_text("x")\n',
+            {"persistence"},
+        ),
+        ('import os\nopen(os.path.join("/etc/cron.d", "/tmp/output"), "w")\n', set()),
+        ('from pathlib import Path\nPath("/etc/cron.d", "/tmp/output").write_text("x")\n', set()),
+        ('import os\nopen(os.path.join("/tmp", "/home/user/.ssh/id_rsa"))\n', {"secrets"}),
+        # normpath, abspath and realpath fold `..`.
+        (
+            'import os\nopen(os.path.normpath("/etc/unused/../cron.d/refresh"), "w")\n',
+            {"persistence"},
+        ),
+        ('import os\nopen(os.path.abspath("/etc/cron.d/../crontab"), "a")\n', {"persistence"}),
+        ('import os\nopen(os.path.normpath("/etc/cron.d/../notes.txt"), "w")\n', set()),
+        # expandvars turns $HOME into the home folder, as expanduser does with ~.
+        ('import os\nopen(os.path.expandvars("$HOME/.ssh/config")).read()\n', {"secrets"}),
+        ('import os\nopen(os.path.expandvars("${HOME}/.ssh/id_rsa")).read()\n', {"secrets"}),
+        ('import os\nopen(os.path.expandvars("$HOMEDIR/.ssh/config")).read()\n', set()),
+    ],
+)
+def test_paths_are_joined_and_normalised_as_python_does(source, found):
+    assert _names(source) == found
+
+
+@pytest.mark.parametrize(
+    "source, found",
+    [
+        # The format specification and conversion change the text, so they are applied.
+        ('from pathlib import Path\nPath(f"{\'CLAUDE\':.3}.md").write_text("x")\n', set()),
+        ('from pathlib import Path\nPath(f"{\'CLAUDE.md\'!r}").write_text("x")\n', set()),
+        ('from pathlib import Path\nPath(f"{\'CLAUDE.md\'!s}").write_text("x")\n', {"persistence"}),
+        (
+            'from pathlib import Path\nPath(f"{\'CLAUDE\':<6}.md").write_text("x")\n',
+            {"persistence"},
+        ),
+        ('from pathlib import Path\nPath(f"{\'x\':>99999999}").write_text("x")\n', set()),
+    ],
+)
+def test_f_string_fields_are_formatted_before_matching(source, found):
+    assert _names(source) == found
+
+
+# ── paths must name the file itself ───────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'open("notes/not.bashrc", "w")\n',
+        'open("/etc/crontab.bak", "w")\n',
+        'open("/etc/cron.daily.old/job", "w")\n',
+        'open("~/Library/LaunchAgentsBackup/job.plist", "w")\n',
+    ],
+)
+def test_a_name_that_only_contains_a_startup_file_is_not_persistence(source):
+    assert "persistence" not in _names(source)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/etc/crontab",
+        "/etc/cron.d/refresh",
+        "~/.config/systemd/user/job.service",
+        "~/Library/LaunchAgents/com.example job.plist",
+        "~/.bashrc",
+        "~/.config/fish/config.fish",
+    ],
+)
+def test_startup_files_and_autostart_places_are_persistence(path):
+    assert _names(f"open({path!r}, 'a')\n") == {"persistence"}
+
+
+# ── limits ────────────────────────────────────────────────────────
+
+
+def test_a_string_doubled_by_assignments_is_not_built():
+    """32 doublings would be a string of 2**32 characters."""
+    source = 'p = "x"\n' + "p = p + p\n" * 32 + "import socket\nopen(p)\n"
+    assert _caps(source) == [("network", 34)]
+
+
+def test_an_expression_too_deep_to_resolve_keeps_the_other_findings():
+    source = "import socket\np = " + " + ".join(['"x"'] * 1200) + "\nopen(p)\n"
+    assert _names(source) == {"network"}
+
+
+def test_line_numbers_follow_the_parser_not_str_splitlines():
+    """A form feed or a Unicode line separator does not end a line for Python."""
+    caps = python_capabilities("# note\fmore\u2028still\nimport os\nopen('.env').read()\n")
+    assert caps == [Capability("secrets", 3, "open('.env').read()")]

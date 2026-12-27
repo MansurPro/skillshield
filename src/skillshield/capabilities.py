@@ -16,6 +16,8 @@ The script is parsed with the standard-library ``ast`` module and never run. Nam
 through ``import x as y`` and ``from x import y as z``, and a path is put together from its
 parts when they are written in the script: ``"~/.s" + "sh"``, ``os.path.join(home, ".ssh")``,
 ``Path.home() / ".aws" / "credentials"``, an f-string, or a variable assigned one of those.
+Statements are read in order and each function has its own names, so a use sees the value a
+name had at that point, and a value the script does not spell out is unknown, not the old one.
 
 It is not a rule: it only produces the list. A file that does not parse has no capabilities.
 """
@@ -23,6 +25,7 @@ It is not a rule: it only produces the list. A file that does not parse has no c
 from __future__ import annotations
 
 import ast
+import posixpath
 import re
 from dataclasses import dataclass
 
@@ -51,11 +54,22 @@ _AGENT_MEMORY_FILE = re.compile(
     r"|\.(?:claude|codex|gemini|cursor)[/\\].+)$",
     re.IGNORECASE,
 )
-# The startup-file pattern has `$PROFILE` and `.login`; a path ends at the file name here.
-_STARTUP_AT_END = re.compile(rf"(?:{_SHELL_STARTUP_FILE.pattern})$", re.IGNORECASE)
+# The startup-file pattern has `$PROFILE` and `.login`; here the whole file name must be one,
+# so `notes/not.bashrc` and `.bashrc.bak` are not.
+_STARTUP_AT_END = re.compile(rf"(?:^|[/\\])(?:{_SHELL_STARTUP_FILE.pattern})$", re.IGNORECASE)
+# The autostart pattern runs on into the components after the place. Here the place must end
+# at a path separator or the end, so `/etc/crontab.bak` is not `/etc/crontab`.
+_AUTOSTART_TAIL = r"(?:[\\/]+[\w@.$%{}-]*)*"
+assert _AUTOSTART_PATH.pattern.endswith(_AUTOSTART_TAIL)
+_AUTOSTART_PLACE = re.compile(
+    _AUTOSTART_PATH.pattern[: -len(_AUTOSTART_TAIL)] + r"(?=$|[\\/])", re.IGNORECASE
+)
 
 _HOME = "~"
 _SNIPPET_CHARS = 160
+# No path is longer than this. A longer resolved string is treated as unknown, so a script
+# that doubles a string in a loop of assignments cannot make the extractor allocate it.
+_MAX_STRING = 4096
 
 
 @dataclass(frozen=True)
@@ -80,7 +94,7 @@ def is_persistence_path(path: str) -> bool:
     """A file that runs or is read again later: shell startup, cron, services, agent memory."""
     return bool(
         _STARTUP_AT_END.search(path)
-        or _AUTOSTART_PATH.search(path)
+        or _AUTOSTART_PLACE.search(path)
         or _AGENT_MEMORY_FILE.search(path)
     )
 
@@ -91,10 +105,7 @@ def python_capabilities(source: str) -> list[Capability]:
         tree = ast.parse(source)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
-    try:
-        return _Finder(source).run(tree)
-    except RecursionError:
-        return []
+    return _Finder(source).run(tree)
 
 
 def _module_matches(module: str, wanted: tuple[str, ...]) -> bool:
@@ -105,36 +116,79 @@ def _is_write_mode(mode: str) -> bool:
     return any(c in mode for c in "wax+")
 
 
-class _Finder:
-    def __init__(self, source: str) -> None:
-        self.lines = source.splitlines()
+def _arg(node: ast.Call, index: int, *keywords: str) -> ast.AST | None:
+    """The argument in position `index`, or passed by one of the keyword names."""
+    if len(node.args) > index:
+        arg = node.args[index]
+        return None if isinstance(arg, ast.Starred) else arg
+    for kw in node.keywords:
+        if kw.arg in keywords:
+            return kw.value
+    return None
+
+
+def _join(parts: list[str]) -> str | None:
+    """Join path parts the way `os.path.join` and pathlib do: an absolute part starts over."""
+    path = ""
+    for part in parts:
+        if not path or part.startswith(("/", "\\")):
+            path = part
+        else:
+            path = path.rstrip("/") + "/" + part
+        if len(path) > _MAX_STRING:
+            return None
+    return path
+
+
+def _target_names(target: ast.AST) -> list[str]:
+    return [
+        n.id for n in ast.walk(target) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+    ]
+
+
+_OS_PATH_ONE = frozenset(
+    {
+        "os.path.expanduser",
+        "os.path.expandvars",
+        "os.path.abspath",
+        "os.path.normpath",
+        "os.path.realpath",
+    }
+)
+_PATH_TYPES = frozenset(
+    {"pathlib.Path", "Path", "pathlib.PurePath", "PurePath", "pathlib.PosixPath", "PosixPath"}
+)
+_HOME_VARIABLE = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%)(?=$|[/\\])", re.IGNORECASE)
+
+
+class _Scope:
+    """The names a module, class or function body binds.
+
+    A name bound to something the script does not spell out maps to None, so it hides the same
+    name in an enclosing scope instead of letting that one show through.
+    """
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
         # local name -> the dotted name it stands for: `import os as o` gives o -> os,
         # `from os import getenv as g` gives g -> os.getenv.
-        self.names: dict[str, str] = {}
+        self.names: dict[str, str | None] = {}
         # variable -> the string it was assigned, when the script spells it out.
-        self.strings: dict[str, str] = {}
+        self.strings: dict[str, str | None] = {}
+
+
+class _Finder:
+    """Walks the statements in source order, so each use sees the bindings made before it."""
+
+    def __init__(self, source: str) -> None:
+        # Line numbers as the parser counts them: only \n, \r\n and \r end a line, not the
+        # form feed and other separators that str.splitlines() also splits on.
+        self.lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        self.scopes = [_Scope("module")]
         self.found: dict[tuple[str, int], Capability] = {}
 
-    def run(self, tree: ast.AST) -> list[Capability]:
-        nodes = list(ast.walk(tree))
-        for node in nodes:
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                self._import(node)
-        # Variables assigned a string, in source order, so `p = base + "/id_rsa"` can use `base`.
-        for node in sorted(
-            (n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign))), key=lambda n: n.lineno
-        ):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            value = self._string(node.value) if node.value is not None else None
-            for target in targets:
-                if isinstance(target, ast.Name) and value is not None:
-                    self.strings[target.id] = value
-        for node in nodes:
-            if isinstance(node, ast.Call):
-                self._call(node)
-            elif isinstance(node, (ast.Attribute, ast.Name)) and isinstance(node.ctx, ast.Load):
-                if self._dotted(node) == "os.environ":
-                    self._add("environment", node)
+    def run(self, tree: ast.Module) -> list[Capability]:
+        self._block(tree.body)
         return sorted(self.found.values(), key=lambda c: (c.line, CAPABILITIES.index(c.name)))
 
     # -- recording -------------------------------------------------------------------------------
@@ -145,19 +199,161 @@ class _Finder:
         text = self.lines[line - 1].strip() if 0 < line <= len(self.lines) else ""
         self.found[(name, line)] = Capability(name, line, _shown(text[:_SNIPPET_CHARS]))
 
+    # -- scopes ----------------------------------------------------------------------------------
+    def _lookup(self, table: str, name: str) -> tuple[bool, str | None]:
+        """Whether a visible scope binds `name`, and to what.
+
+        A class body is not visible from the functions defined in it, as in Python.
+        """
+        for depth, scope in enumerate(reversed(self.scopes)):
+            if depth and scope.kind == "class":
+                continue
+            bound = scope.names if table == "names" else scope.strings
+            if name in bound:
+                return True, bound[name]
+        return False, None
+
+    def _bind(self, name: str, *, alias: str | None = None, string: str | None = None) -> None:
+        scope = self.scopes[-1]
+        scope.names[name] = alias
+        scope.strings[name] = string
+
+    def _assign(self, target: ast.AST, value: str | None) -> None:
+        if isinstance(target, ast.Name):
+            self._bind(target.id, string=value)
+            return
+        for name in _target_names(target):
+            self._bind(name)
+
+    # -- statements ------------------------------------------------------------------------------
+    def _block(self, body: list[ast.stmt]) -> None:
+        for statement in body:
+            self._statement(statement)
+
+    def _statement(self, node: ast.stmt) -> None:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            self._import(node)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            self._exprs(node.decorator_list)
+            self._bind(node.name)
+            self._function(node.args, node.body)
+        elif isinstance(node, ast.ClassDef):
+            self._exprs(node.decorator_list + node.bases + [k.value for k in node.keywords])
+            self.scopes.append(_Scope("class"))
+            self._block(node.body)
+            self.scopes.pop()
+            self._bind(node.name)
+        elif isinstance(node, ast.Assign):
+            self._exprs([node.value, *node.targets])
+            value = self._string(node.value)
+            for target in node.targets:
+                self._assign(target, value)
+        elif isinstance(node, ast.AnnAssign):
+            if node.value is None:
+                return  # an annotation alone binds nothing
+            self._exprs([node.value, node.target])
+            self._assign(node.target, self._string(node.value))
+        elif isinstance(node, ast.AugAssign):
+            self._exprs([node.value, node.target])
+            value = None
+            if isinstance(node.target, ast.Name) and isinstance(node.op, ast.Add):
+                value = self._string(ast.BinOp(node.target, ast.Add(), node.value))
+            self._assign(node.target, value)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            self._exprs([node.iter])
+            self._assign(node.target, None)
+            self._block(node.body)
+            self._block(node.orelse)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                self._exprs([item.context_expr])
+                if item.optional_vars is not None:
+                    self._assign(item.optional_vars, None)
+            self._block(node.body)
+        elif isinstance(node, ast.Delete):
+            for target in node.targets:
+                self._exprs([target])
+                self._assign(target, None)
+        else:
+            self._fields(node)
+
+    def _fields(self, node: ast.AST) -> None:
+        """Visit a statement's parts in order: its expressions, then its nested blocks."""
+        for _, value in ast.iter_fields(node):
+            items = value if isinstance(value, list) else [value]
+            for item in items:
+                if isinstance(item, ast.stmt):
+                    self._statement(item)
+                elif isinstance(item, ast.ExceptHandler):
+                    self._exprs([item.type] if item.type is not None else [])
+                    if item.name:
+                        self._bind(item.name)
+                    self._block(item.body)
+                elif isinstance(item, ast.match_case):
+                    self._exprs([item.guard] if item.guard is not None else [])
+                    self._block(item.body)
+                elif isinstance(item, ast.AST):
+                    self._exprs([item])
+
+    def _function(self, args: ast.arguments, body: list[ast.stmt]) -> None:
+        self._exprs([d for d in args.defaults + args.kw_defaults if d is not None])
+        self.scopes.append(_Scope("function"))
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
+            if arg is not None:
+                self._bind(arg.arg)
+        self._block(body)
+        self.scopes.pop()
+
+    # -- expressions -----------------------------------------------------------------------------
+    def _exprs(self, nodes: list[ast.AST]) -> None:
+        """Visit expressions without recursing, so a deeply nested one cannot exhaust the stack."""
+        stack = list(reversed(nodes))
+        while stack:
+            node = stack.pop()
+            if isinstance(node, ast.Lambda):
+                self._exprs([d for d in node.args.defaults + node.args.kw_defaults if d])
+                self.scopes.append(_Scope("function"))
+                for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+                    self._bind(arg.arg)
+                self._exprs([node.body])
+                self.scopes.pop()
+                continue
+            if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                self.scopes.append(_Scope("function"))
+                for generator in node.generators:
+                    self._assign(generator.target, None)
+                self._exprs(list(ast.iter_child_nodes(node)))
+                self.scopes.pop()
+                continue
+            if isinstance(node, ast.NamedExpr):
+                self._assign(node.target, self._string(node.value))
+            if isinstance(node, ast.Call):
+                self._call(node)
+            elif isinstance(node, (ast.Attribute, ast.Name)) and isinstance(node.ctx, ast.Load):
+                if self._dotted(node) == "os.environ":
+                    self._add("environment", node)
+            stack.extend(reversed(list(ast.iter_child_nodes(node))))
+
     # -- imports ---------------------------------------------------------------------------------
     def _import(self, node: ast.Import | ast.ImportFrom) -> None:
         if isinstance(node, ast.Import):
             for alias in node.names:
-                local = alias.asname or alias.name.split(".")[0]
-                self.names[local] = alias.name if alias.asname else alias.name.split(".")[0]
+                top = alias.name.split(".")[0]
+                self._bind(alias.asname or top, alias=alias.name if alias.asname else top)
                 self._module(alias.name, node)
             return
         if node.level or not node.module:
             return  # a relative import is the skill's own code
         for alias in node.names:
+            if alias.name == "*":
+                if node.module == "os":
+                    # `from os import *` makes `system(...)` and `getenv(...)` bare names.
+                    for name in sorted(_OS_SHELL | _OS_ENV):
+                        self._bind(name, alias=f"os.{name}")
+                self._module(node.module, node)
+                continue
             full = f"{node.module}.{alias.name}"
-            self.names[alias.asname or alias.name] = full
+            self._bind(alias.asname or alias.name, alias=full)
             self._module(full, node)
             if node.module == "os" and alias.name in _OS_ENV:
                 self._add("environment", node)
@@ -179,14 +375,17 @@ class _Finder:
             node = node.value
         if not isinstance(node, ast.Name):
             return None
-        parts.append(self.names.get(node.id, node.id))
+        bound, alias = self._lookup("names", node.id)
+        if bound and alias is None:
+            return None  # a parameter, variable or function of the script's own
+        parts.append(alias if bound and alias else node.id)
         return ".".join(reversed(parts))
 
     # -- calls -----------------------------------------------------------------------------------
     def _call(self, node: ast.Call) -> None:
         name = self._dotted(node.func)
-        if name in ("__import__", "importlib.import_module") and node.args:
-            module = self._string(node.args[0])
+        if name in ("__import__", "importlib.import_module"):
+            module = self._string(_arg(node, 0, "name"))
             if module:
                 self._module(module, node)
             return
@@ -204,20 +403,22 @@ class _Finder:
         if mode is not None and _is_write_mode(mode) and is_persistence_path(path):
             self._add("persistence", node)
 
+    def _mode(self, node: ast.AST | None) -> str | None:
+        # No mode is a read. A mode the script does not spell out is unknown (None).
+        return "r" if node is None else self._string(node)
+
     def _opened(self, node: ast.Call, name: str | None) -> tuple[str | None, str | None]:
         """The path a call opens and its mode ("r" for a read), or (None, None)."""
         if name in ("open", "io.open", "codecs.open"):
-            if not node.args:
+            path = _arg(node, 0, "filename" if name == "codecs.open" else "file")
+            if path is None:
                 return None, None
-            # No mode is a read. A mode the script does not spell out is unknown (None).
-            mode: str | None = self._string(node.args[1]) if len(node.args) > 1 else "r"
-            for kw in node.keywords:
-                if kw.arg == "mode":
-                    mode = self._string(kw.value)
-            return self._string(node.args[0]), mode
+            return self._string(path), self._mode(_arg(node, 1, "mode"))
         func = node.func
         if isinstance(func, ast.Attribute):
             method = func.attr
+            if method not in ("read_text", "read_bytes", "write_text", "write_bytes", "open"):
+                return None, None
             target = self._string(func.value)
             if target is None:
                 return None, None
@@ -225,43 +426,56 @@ class _Finder:
                 return target, "r"
             if method in ("write_text", "write_bytes"):
                 return target, "w"
-            if method == "open":
-                mode = self._string(node.args[0]) if node.args else "r"
-                for kw in node.keywords:
-                    if kw.arg == "mode":
-                        mode = self._string(kw.value)
-                return target, mode
+            return target, self._mode(_arg(node, 0, "mode"))
         return None, None
 
     # -- strings ---------------------------------------------------------------------------------
     def _string(self, node: ast.AST | None) -> str | None:
-        """The text of a string expression when the script spells it out, else None."""
+        """The text of a string expression when the script spells it out, else None.
+
+        An expression nested too deeply to resolve is unknown, and only it: the rest of the
+        script is still read.
+        """
+        try:
+            return self._resolve(node)
+        except RecursionError:
+            return None
+
+    def _resolve(self, node: ast.AST | None) -> str | None:
         if node is None:
             return None
         if isinstance(node, ast.Constant):
-            return node.value if isinstance(node.value, str) else None
+            value = node.value
+            return value if isinstance(value, str) and len(value) <= _MAX_STRING else None
         if isinstance(node, ast.Name):
-            return self.strings.get(node.id)
+            return self._lookup("strings", node.id)[1]
         if isinstance(node, ast.JoinedStr):
-            parts = []
+            parts: list[str] = []
+            size = 0
             for value in node.values:
-                text = self._string(value.value if isinstance(value, ast.FormattedValue) else value)
+                text = (
+                    self._formatted(value)
+                    if isinstance(value, ast.FormattedValue)
+                    else self._resolve(value)
+                )
                 if text is None:
+                    return None
+                size += len(text)
+                if size > _MAX_STRING:
                     return None
                 parts.append(text)
             return "".join(parts)
-        if isinstance(node, ast.BinOp):
-            left, right = self._string(node.left), self._string(node.right)
-            if left is None or right is None:
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Div)):
+            left = self._resolve(node.left)
+            right = self._resolve(node.right) if left is not None else None
+            if left is None or right is None or len(left) + len(right) > _MAX_STRING:
                 return None
             if isinstance(node.op, ast.Add):
                 return left + right
-            if isinstance(node.op, ast.Div):  # pathlib: Path.home() / ".ssh"
-                return left.rstrip("/") + "/" + right.lstrip("/")
-            return None
+            return _join([left, right])  # pathlib: Path.home() / ".ssh"
         if isinstance(node, ast.Subscript):
             # os.environ["HOME"] is the home folder.
-            if self._dotted(node.value) == "os.environ" and self._string(node.slice) in (
+            if self._dotted(node.value) == "os.environ" and self._resolve(node.slice) in (
                 "HOME",
                 "USERPROFILE",
             ):
@@ -271,43 +485,56 @@ class _Finder:
             return self._string_call(node)
         return None
 
+    def _formatted(self, node: ast.FormattedValue) -> str | None:
+        """An f-string field, with its conversion and format specification applied."""
+        text = self._resolve(node.value)
+        if text is None:
+            return None
+        if node.conversion == ord("r"):
+            text = repr(text)
+        elif node.conversion == ord("a"):
+            text = ascii(text)
+        if node.format_spec is not None:
+            spec = self._resolve(node.format_spec)
+            # A width such as {x:>99999999} would build a string that size.
+            if spec is None or any(int(n) > _MAX_STRING for n in re.findall(r"\d+", spec)):
+                return None
+            try:
+                text = format(text, spec)
+            except (ValueError, TypeError):
+                return None
+        return text if len(text) <= _MAX_STRING else None
+
     def _string_call(self, node: ast.Call) -> str | None:
         name = self._dotted(node.func)
-        args = [self._string(a) for a in node.args]
-        if name in ("pathlib.Path.home", "Path.home", "os.path.expanduser") and not args:
+        if name in ("pathlib.Path.home", "Path.home") and not node.args:
             return _HOME
-        if name in ("os.getenv", "os.environ.get") and args[:1] in (["HOME"], ["USERPROFILE"]):
-            return _HOME
-        if (
-            name
-            in (
-                "os.path.expanduser",
-                "os.path.expandvars",
-                "os.path.abspath",
-                "os.path.normpath",
-                "os.path.realpath",
-                "pathlib.Path",
-                "Path",
-                "pathlib.PurePath",
-                "PurePath",
-                "str",
-                "os.fspath",
-            )
-            and len(args) == 1
-        ):
-            return args[0]
-        if (
-            name in ("os.path.join", "pathlib.Path", "Path", "pathlib.PurePath", "PurePath")
-            and args
-        ):
-            if any(a is None for a in args):
+        if name in ("os.getenv", "os.environ.get"):
+            key = self._resolve(_arg(node, 0, "key"))
+            return _HOME if key in ("HOME", "USERPROFILE") else None
+        if name in _OS_PATH_ONE:
+            text = self._resolve(_arg(node, 0, "path"))
+            if text is None:
                 return None
-            return "/".join(a.rstrip("/") if i < len(args) - 1 else a for i, a in enumerate(args))
+            if name == "os.path.expandvars":
+                text = _HOME_VARIABLE.sub(_HOME, text)
+            elif name != "os.path.expanduser":
+                text = posixpath.normpath(text)
+            return text
+        if name in ("str", "os.fspath") and len(node.args) == 1:
+            return self._resolve(node.args[0])
+        if name in _PATH_TYPES or name == "os.path.join":
+            if not node.args:
+                return None
+            parts = [self._resolve(a) for a in node.args]
+            if any(p is None for p in parts):
+                return None
+            return _join(parts)  # type: ignore[arg-type]
         # Path(...).expanduser() and similar keep the path they are called on.
         if isinstance(node.func, ast.Attribute) and node.func.attr in (
             "expanduser",
             "resolve",
             "absolute",
         ):
-            return self._string(node.func.value)
+            return self._resolve(node.func.value)
         return None

@@ -371,3 +371,80 @@ def test_division_after_an_expression_still_reads_its_operand(expression):
 def test_switch_block_and_nested_object_use_different_colon_contexts():
     source = "switch (n) { case 0: { fetch(url)\n{ const k = 1 } } }\nconst mock = { api: { fetch(url) {} } }"
     assert javascript_capabilities(source) == [Capability("network", 1, source.splitlines()[0])]
+
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("Get-Content -Path:.env", ["secrets"]),
+        (r'Get-Content -lItErAlPaTh:"C:\notes\.env"', ["secrets"]),
+        ("Set-Content -Path:AGENTS.md -Value:note", ["persistence"]),
+        ("Set-Content -Value hi -Path: AGENTS.md", ["persistence"]),
+        ("Add-Content -Value:AGENTS.md -Path notes", []),
+        ("Out-File -FilePath:'AGENTS.md'", ["persistence"]),
+        (r"Copy-Item .env -Destination:$HOME\.bashrc", ["persistence", "secrets"]),
+        ("Copy-Item -Destination:.env -Path:notes", []),
+        ("Copy-Item -Path:.env -Destination out", ["secrets"]),
+        ("Get-Content -Raw .env", ["secrets"]),
+    ],
+)
+def test_powershell_named_operands(source, expected):
+    assert script_capabilities(source, "example.ps1") == [
+        Capability(name, 1, source) for name in expected
+    ]
+
+
+@pytest.mark.parametrize(
+    "filename, redirect, expected",
+    [
+        ("example.sh", '> AGE"NTS".md', "persistence"),
+        ("example.sh", "<.e'n'v", "secrets"),
+        ("example.ps1", r'>> C:\notes\AGE"NTS".md', "persistence"),
+    ],
+)
+def test_long_redirect_keeps_original_quoting(filename, redirect, expected):
+    source = "echo " + "x" * 210 + " " + redirect
+    (hit,) = script_capabilities(source, filename)
+    assert (hit.name, hit.line) == (expected, 1)
+    assert redirect in hit.snippet
+    assert len(hit.snippet) <= 200
+
+
+@pytest.mark.parametrize("literal", ["/[a[`]/", r"/[a[/\]`]/", "/[a[[[process.env]/"])
+def test_regex_classes_can_contain_open_brackets(literal):
+    source = f"const pattern = {literal};\nfetch(url)"
+    assert javascript_capabilities(source) == [Capability("network", 2, "fetch(url)")]
+
+
+def test_incomplete_regex_does_not_disable_later_lines():
+    source = "if (ok) /[text\nif (ready) /`/.test(s)\nfetch(url)"
+    assert javascript_capabilities(source) == [Capability("network", 3, "fetch(url)")]
+
+
+@pytest.mark.parametrize("keyword", ["if", "while", "for", "with"])
+def test_private_member_is_not_a_condition(keyword):
+    source = (
+        f"class C {{ #{keyword}() {{ return 4 }} run() {{\n"
+        f"if (this.#{keyword}()) /process.env/.test(s)\n"
+        f"return this.#{keyword}() / process.env.COUNT / 2\n}} }}"
+    )
+    assert javascript_capabilities(source) == [Capability("environment", 3, source.splitlines()[2])]
+
+
+@pytest.mark.parametrize(
+    "first", ["{}", "{ id: 1 }", "make({ id: 1 })", "inner ? a : b", "{ fetch() {} }"]
+)
+def test_object_method_in_a_conditional_keeps_calls_in_its_body(first):
+    source = f"const client = ready ? {first} : {{ fetch(url) {{\nreturn fetch(url)\n}} }}"
+    assert javascript_capabilities(source) == [Capability("network", 2, "return fetch(url)")]
+
+
+@pytest.mark.parametrize("expression", ["a ?? b", "a ? b : c", "a?.b"])
+def test_conditional_and_nullish_operators_do_not_consume_case_colons(expression):
+    source = f"switch (x) {{ case {expression}: {{ fetch(url)\n{{}} }} }}"
+    assert javascript_capabilities(source) == [Capability("network", 1, source.splitlines()[0])]
+
+
+def test_regex_failure_still_reads_the_remaining_tokens():
+    source = "const incomplete = /[note; fetch(url)"
+    assert javascript_capabilities(source) == [Capability("network", 1, source)]

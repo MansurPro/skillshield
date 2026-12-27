@@ -45,6 +45,9 @@ def test_script_capabilities_stay_fast(filename, payload):
         ("script.ts", "class C { fetch(x: T): Promise<T> { return x } }\n" * 3_000),
         ("script.js", "if (" + "f(" * 10_000 + "ok" + ")" * 10_000 + ") /`/.test(s);\nfetch(url)"),
         ("script.js", "if (ok) /[text " * 5_000),
+        ("script.js", "const re = /[a" + "[/" * 20_000 + "`]/;\nfetch(url)"),
+        ("script.js", "const client = " + "flag ? { id: 1 } : " * 5_000 + "{ fetch(x) {} }"),
+        ("script.ps1", "Set-Content -Value:notes -Path:report.txt\n" * 5_000),
     ],
     ids=[
         "nested_calls",
@@ -55,6 +58,9 @@ def test_script_capabilities_stay_fast(filename, payload):
         "typed_methods",
         "nested_condition",
         "unclosed_regex_classes",
+        "literal_open_brackets",
+        "conditional_objects",
+        "named_parameters",
     ],
 )
 def test_script_capability_delimiters_stay_fast(filename, payload):

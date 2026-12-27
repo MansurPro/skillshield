@@ -118,11 +118,12 @@ def _shell_io(words: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
             args.append(part)
             continue
         op = redirect[0].lstrip("0123456789")
-        target = (part[redirect.end() :] or next(pieces, "")).translate(_QUOTES)
+        raw_target = part[redirect.end() :] or next(pieces, "")
+        target = raw_target.translate(_QUOTES)
         if op in (">", ">>", ">|", "&>", "&>>") and is_persistence_path(target):
-            hits.append(("persistence", target))
+            hits.append(("persistence", raw_target))
         if op == "<" and is_secret_path(target):
-            hits.append(("secrets", target))
+            hits.append(("secrets", raw_target))
     return args, hits
 
 
@@ -146,14 +147,12 @@ def _file_operands(command: str, args: list[str], powershell: bool) -> Iterator[
             else:
                 continue
             named["-destination"] = target.translate(_QUOTES)
-        elif powershell and word.lower() in {
-            "-path",
-            "-literalpath",
-            "-filepath",
-            "-value",
-            "-destination",
-        }:
-            named[word.lower()] = next(words, "").translate(_QUOTES)
+        elif powershell and word.startswith("-"):
+            # Only the first colon can bind a value. A drive letter may follow.
+            option, _, value = word.partition(":")
+            option = option.lower()
+            if option in {"-path", "-literalpath", "-filepath", "-value", "-destination"}:
+                named[option] = (value or next(words, "")).translate(_QUOTES)
         elif not word.startswith("-"):
             paths.append(word.translate(_QUOTES))
     for option in ("-path", "-literalpath", "-filepath"):
@@ -358,13 +357,12 @@ def shell_capabilities(source: str, *, powershell: bool = False) -> list[Capabil
 # Keep strings as single tokens for literal paths and module names. A call written
 # inside one is just text. Both comments and arguments can span physical lines.
 _JS_TOKEN = re.compile(
-    r"""//[^\n]*|/\*.*?(?:\*/|\Z)|[\w$]+|\?\.|=>|"""
+    r"""//[^\n]*|/\*.*?(?:\*/|\Z)|[\w$]+|\?\.|\?\?|=>|"""
     r""""(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?|\S""",
     re.DOTALL,
 )
-# A slash inside [...] is data. Allow [[] for a literal bracket, but stop at
-# another unescaped [ so repeated incomplete classes don't rescan the line.
-_JS_REGEX = re.compile(r"/(?:\\.|[^/\\\n\[]|\[\[?(?:\\.|[^\[\]\\\n])*\])+/[a-z]*")
+# In an ordinary character class both / and [ are data until an unescaped ].
+_JS_REGEX = re.compile(r"/(?:\\.|[^/\\\n\[]|\[(?:\\.|[^\]\\\n])*\])+/[a-z]*")
 _TEMPLATE_END = re.compile(r"\\.|`|\$\{", re.DOTALL)
 _JS_READ = {"readFile", "readFileSync", "createReadStream"}
 _JS_WRITE = {"writeFile", "writeFileSync", "appendFile", "appendFileSync", "createWriteStream"}
@@ -372,6 +370,7 @@ _JS_WRITE = {"writeFile", "writeFileSync", "appendFile", "appendFileSync", "crea
 
 def _js_tokens(source: str) -> Iterator[tuple[str, int]]:
     pos = 0
+    retry_regex_at = 0
     before = previous = ""
     conditions: list[bool] = []
     after_condition = False
@@ -397,18 +396,27 @@ def _js_tokens(source: str) -> Iterator[tuple[str, int]]:
                 return
         elif expressions and token in {"{", "}"}:
             expressions[-1] += 1 if token == "{" else -1
-        if token == "/" and (
-            after_condition or previous in {"", "=", "(", ",", ":", "return", "=>"}
+        if (
+            token == "/"
+            and match.start() >= retry_regex_at
+            and (after_condition or previous in {"", "=", "(", ",", ":", "return", "=>"})
         ):
             literal = _JS_REGEX.match(source, match.start())
             if literal:
                 pos = literal.end()
                 token = "/regex/"
+            else:
+                # An unclosed class can span the rest of the line. Keep reading
+                # ordinary tokens, but don't rescan that suffix at every slash.
+                end = source.find("\n", pos)
+                retry_regex_at = end if end >= 0 else len(source)
         # A statement can start with a regex after if (...) or while (...).
         # After an ordinary call, even obj.if(...), the slash means division.
         after_condition = False
         if token == "(":
-            conditions.append(previous in {"if", "while", "for", "with"} and before != ".")
+            conditions.append(
+                previous in {"if", "while", "for", "with"} and before not in {".", "#"}
+            )
         elif token == ")" and conditions:
             after_condition = conditions.pop()
         before, previous = previous, "." if token == "?." else token
@@ -421,7 +429,7 @@ def _js_literal(token: str) -> str:
     return ""
 
 
-_OBJECT_PREFIXES = {"=", "(", "[", ",", "?", "return", "default", "&", "|"}
+_OBJECT_PREFIXES = {"=", "(", "[", ",", "?", "??", "return", "default", "&", "|"}
 _MEMBER_PREFIXES = {
     "{",
     "}",
@@ -446,11 +454,24 @@ def _fetch_methods(source: str) -> set[int]:
     # For each open brace, remember the depth at which it admits methods.
     # None marks a statement block, including the body of a method itself.
     members: list[int | None] = []
+    # A property inside the first branch cannot consume an outer ternary colon.
+    questions = [0]
     class_head = None
     type_depth = 0
     depth = 0
     previous = ""
     for (word, at), (following, _) in pairwise(_js_tokens(source)):
+        if word in {"(", "[", "{"}:
+            questions.append(0)
+        elif word in {")", "]", "}"} and len(questions) > 1:
+            questions.pop()
+        elif word == "?" and following != ":":
+            questions[-1] += 1
+        elif word == ":" and questions[-1]:
+            questions[-1] -= 1
+            previous = "?"  # Either branch begins an expression.
+            continue
+
         if word in {"class", "interface"} and previous != "." and following not in {":", "("}:
             class_head = depth
             type_depth = 0

@@ -166,3 +166,118 @@ def test_snippet_keeps_the_call_on_a_long_line_and_escapes_controls():
 
 def test_no_language_guess_for_documentation():
     assert script_capabilities("fetch(url)\ncat .env", "README.md") == []
+
+
+@pytest.mark.parametrize(
+    "target", ["-t out", "-tout", "--target-directory out", "--target-directory=out"]
+)
+def test_explicit_copy_destination_leaves_the_last_source_in_place(target):
+    source = f"cp {target} notes .env"
+    assert shell_capabilities(source) == [Capability("secrets", 1, source)]
+
+
+def test_copy_target_is_not_read_and_options_end_at_double_dash():
+    assert shell_capabilities("cp -t .env notes") == []
+    assert shell_capabilities("cp -- -t .env") == []
+    source = "cp --target-directory=.claude/hooks report"
+    assert shell_capabilities(source) == [Capability("persistence", 1, source)]
+
+
+@pytest.mark.parametrize("separator", [";", "|", "&&"])
+def test_each_stage_in_a_substitution_is_read_once(separator):
+    source = f'echo "$(printf ok {separator} printenv LANG)"'
+    assert shell_capabilities(source) == [Capability("environment", 1, source)]
+    assert shell_capabilities("echo '$(printf ok; printenv LANG)'") == []
+    assert shell_capabilities('echo "$(echo $(printenv LANG))"') == []
+    assert shell_capabilities(f'echo "$(echo $(echo ok {separator} printenv LANG))"') == []
+    assert shell_capabilities(f'echo "$(echo `echo ok {separator} printenv LANG`)"') == []
+
+
+@pytest.mark.parametrize(
+    "filename, source, marker",
+    [
+        ("example.sh", " " * 200 + "curl $url", "curl"),
+        ("example.ps1", " " * 200 + "Invoke-WebRequest $url", "Invoke-WebRequest"),
+        ("example.ps1", " " * 200 + r"C:\tools\curl.exe $url", "curl.exe"),
+        ("example.sh", "LANG=" + "x" * 210 + " printenv LANG", "printenv"),
+        ("example.ps1", "Write-Output " + "x" * 210 + " $env:LANG", "$env:LANG"),
+        ("example.sh", "echo " + "x" * 210 + " >> AGENTS.md", "AGENTS.md"),
+    ],
+)
+def test_long_stages_keep_the_matching_operation(filename, source, marker):
+    (hit,) = script_capabilities(source, filename)
+    assert marker in hit.snippet
+    assert len(hit.snippet) <= 200
+
+
+@pytest.mark.parametrize(
+    "filename, opener, body, closer",
+    [
+        ("example.sh", "cat <<END", "$(echo ok | printenv LANG)", "END"),
+        ("example.sh", "cat <<END >notes", "`printenv LANG`", "END"),
+        ("example.sh", "cat <<-END", "\t'$(printenv LANG)'", "\tEND"),
+        ("example.ps1", '$msg = @"', "$(Write-Output $env:LANG)", '"@'),
+    ],
+)
+def test_expandable_bodies_read_only_substitutions(filename, opener, body, closer):
+    source = "\n".join([opener, "curl $url", body, closer])
+    assert script_capabilities(source, filename) == [Capability("environment", 3, body.strip())]
+
+
+@pytest.mark.parametrize(
+    "filename, source",
+    [
+        ("example.sh", "cat <<'END' >out.txt\ncurl $url\n$(printenv LANG)\nEND"),
+        ("example.sh", 'cat <<"END">out.txt\nprintenv LANG\nEND'),
+        ("example.sh", "cat <<END\n\\$(printenv LANG)\nEND"),
+        ("example.sh", "cat <<END\n$((env))\nEND"),
+        ("example.sh", "(cat <<'END' >out\nprintenv LANG\nEND\n)"),
+        ("example.sh", "cat <<END\n$(echo $(echo ok; printenv LANG))\nEND"),
+        ("example.ps1", '$msg = @"\n$(Write-Host x <# ; Invoke-WebRequest $url #>)\n"@'),
+        ("example.ps1", "$msg = @'\n$(Invoke-WebRequest $url)\n'@"),
+        ("example.ps1", '$msg = @"\n`$(Invoke-WebRequest $url)\n"@'),
+    ],
+)
+def test_literal_bodies_and_escaped_substitutions(filename, source):
+    assert script_capabilities(source, filename) == []
+
+
+@pytest.mark.parametrize("first", ["echo $((a<<b))", "echo '<<END' >out", "cat <<<word"])
+def test_only_a_heredoc_operand_can_hide_the_next_command(first):
+    assert shell_capabilities(first + "\nprintenv LANG") == [
+        Capability("environment", 2, "printenv LANG")
+    ]
+
+
+def test_powershell_block_comments_before_and_after_code():
+    assert shell_capabilities("Write-Host ok <# ; curl $url #>", powershell=True) == []
+    source = "Write-Host ok <# ; curl $url\n  Invoke-Expression $step\n#> Invoke-WebRequest $url"
+    hits = shell_capabilities(source, powershell=True)
+    assert [(hit.name, hit.line) for hit in hits] == [("network", 3)]
+    assert "Invoke-WebRequest" in hits[0].snippet
+
+
+@pytest.mark.parametrize("marker", ["'<#'", '"<#"', '"#>"'])
+def test_powershell_comment_markers_inside_quotes_are_text(marker):
+    source = f"Write-Host {marker}; Invoke-WebRequest $url"
+    assert shell_capabilities(source, powershell=True) == [Capability("network", 1, source)]
+
+
+def test_fetch_method_parameters_and_real_calls():
+    assert javascript_capabilities("class C { fetch(url, init) { return url } }") == []
+    source = "const c = { fetch(url,\n opts = wrap(')', process.env.LANG)) /* note */ {\n return fetch(url, opts)\n} }"
+    assert [(c.name, c.line) for c in javascript_capabilities(source)] == [
+        ("environment", 2),
+        ("network", 3),
+    ]
+    source = "fetch(\n process.env.URL,\n fetch(other)); fetch(extra)"
+    assert [(c.name, c.line) for c in javascript_capabilities(source)] == [
+        ("network", 1),
+        ("environment", 2),
+        ("network", 3),
+    ]
+
+
+def test_fetch_call_before_a_separate_block():
+    source = "const response = await fetch(url, options)\n{ const key = 1 }"
+    assert javascript_capabilities(source) == [Capability("network", 1, source.splitlines()[0])]

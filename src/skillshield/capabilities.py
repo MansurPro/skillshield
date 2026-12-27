@@ -1,8 +1,10 @@
 """Find script capabilities without running the script (#74, #420).
 
 These are patterns for common commands and calls, not interpreters. They don't resolve
-variables, aliases or dynamically constructed paths. The caller decides which scripts to
-read and whether a capability is expected for the skill.
+variables, aliases or dynamically constructed paths. Shell commands are read one physical
+line at a time, including one level of command substitution. An ordinary quote opened on a
+previous line does not hide command-like text on the next line. Here-documents, PowerShell
+here-strings and block comments have their own delimiters that do carry across lines.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import posixpath
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import PurePath
 
 from skillshield.rules import (
@@ -96,10 +99,10 @@ _SHELL_HINT = re.compile(
 )
 _PS_NETWORK = {"invoke-webrequest", "invoke-restmethod", "iwr", "irm"}
 _PS_WRITE = {"set-content", "add-content", "out-file"}
-_HEREDOC = re.compile(r"""(?<!<)<<-?[ \t]*(['"]?)([a-zA-Z_]\w*)\1\s*$""")
+_HEREDOC = re.compile(r"""<<(-?)[ \t]*(['"]?)(\\?)([\w.-]+)\2(?=\s|$)""")
 
 
-def _shell_io(words: list[str]) -> tuple[list[str], list[str]]:
+def _shell_io(words: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
     """Leave redirects out of the operands and check the file on the correct side."""
     pieces = (
         part
@@ -115,9 +118,9 @@ def _shell_io(words: list[str]) -> tuple[list[str], list[str]]:
         op = redirect[0].lstrip("0123456789")
         target = (part[redirect.end() :] or next(pieces, "")).translate(_QUOTES)
         if op in (">", ">>", ">|", "&>", "&>>") and is_persistence_path(target):
-            hits.append("persistence")
+            hits.append(("persistence", target))
         if op == "<" and is_secret_path(target):
-            hits.append("secrets")
+            hits.append(("secrets", target))
     return args, hits
 
 
@@ -128,7 +131,20 @@ def _file_operands(command: str, args: list[str], powershell: bool) -> Iterator[
     named = {}
     words = iter(args)
     for word in words:
-        if powershell and word.lower() in {
+        if not powershell and word == "--":
+            paths.extend(w.translate(_QUOTES) for w in words)
+            break
+        if command == "cp" and not powershell and word.startswith(("-t", "--target-directory")):
+            if word in {"-t", "--target-directory"}:
+                target = next(words, "")
+            elif word.startswith("-t"):
+                target = word[2:]
+            elif word.startswith("--target-directory="):
+                target = word.partition("=")[2]
+            else:
+                continue
+            named["-destination"] = target.translate(_QUOTES)
+        elif powershell and word.lower() in {
             "-path",
             "-literalpath",
             "-filepath",
@@ -156,15 +172,16 @@ def _file_operands(command: str, args: list[str], powershell: bool) -> Iterator[
         yield "secrets"
 
 
-def _shell_stage(stage: str, powershell: bool) -> Iterator[str]:
+def _shell_stage(stage: str, powershell: bool) -> Iterator[tuple[str, str]]:
+    """Yield the capability and the word to keep in its source snippet."""
     # A backslash in a PowerShell path separates directories, it isn't a POSIX escape.
     if powershell:
         stage = re.sub(r"^\s*\$[\w:]+\s*=\s*", "", stage.replace("\\", "/"))
     words, _ = _read_stage(stage)
     if powershell:
         for word in words:
-            if not word.startswith("'") and re.search(r"\$\{?env:", word, re.I):
-                yield "environment"
+            if not word.startswith("'") and (ref := re.search(r"\$\{?env:", word, re.I)):
+                yield "environment", ref[0]
                 break
 
     if "<" in stage or ">" in stage:
@@ -186,62 +203,150 @@ def _shell_stage(stage: str, powershell: bool) -> Iterator[str]:
         while i < len(words) and (_SHELL_ASSIGNMENT.match(words[i]) or words[i].startswith("-")):
             i += 1
         if i == len(words):
-            yield "environment"
+            yield "environment", command
             return
         command = _command_name(words[i].translate(_QUOTES))
+    evidence = words[i]
     if command in {"curl", "wget", "nc", "netcat"} or (powershell and command in _PS_NETWORK):
-        yield "network"
+        yield "network", evidence
     elif command in {"env", "printenv"}:
-        yield "environment"
+        yield "environment", evidence
     elif command == "eval" or (powershell and command in {"iex", "invoke-expression"}):
-        yield "shell"
+        yield "shell", evidence
     elif command in {"sh", "bash", "zsh"}:
         for flag in words[i + 1 :]:
             if not flag.startswith("-") or flag == "--":
                 break
             if re.fullmatch("-[a-zA-Z]*c[a-zA-Z]*", flag):
-                yield "shell"
+                yield "shell", evidence
                 break
     elif command in {"cat", "cp", "tee"} or (
         powershell and command in {"get-content", "copy-item", *_PS_WRITE}
     ):
-        yield from _file_operands(command, words[i + 1 :], powershell)
+        for name in _file_operands(command, words[i + 1 :], powershell):
+            yield name, evidence
+
+
+def _powershell_code(line: str, in_comment: bool) -> tuple[str, bool]:
+    """Replace block comments by whitespace before splitting at semicolons and pipes."""
+    if not in_comment and "<#" not in line:
+        return line, False
+    pieces = []
+    start = i = 0
+    quote = ""
+    while i < len(line):
+        if in_comment:
+            end = line.find("#>", i)
+            if end < 0:
+                return "".join(pieces), True
+            start = i = end + 2
+            in_comment = False
+            continue
+        ch = line[i]
+        if ch == "`" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#":  # The rest of this line cannot open a block comment.
+            break
+        elif line.startswith("<#", i):
+            pieces.extend((line[start:i], " "))
+            in_comment = True
+            i += 2
+            continue
+        i += 1
+    if not in_comment:
+        pieces.append(line[start:])
+    return "".join(pieces), in_comment
+
+
+@dataclass(frozen=True)
+class _HereDoc:
+    end: str
+    expand: bool
+    strip_tabs: bool = False
+
+
+def _here_doc(stage: str, powershell: bool) -> _HereDoc | None:
+    if powershell:
+        stage = stage.rstrip()
+        if stage.endswith(("@'", '@"')):
+            return _HereDoc(stage[-1] + "@", stage[-1] == '"')
+    elif "<<" in stage:
+        # Split only at real redirects. A shift in $((a<<b)) and quoted << text
+        # are operands, while <<'END' >out has two independent redirects.
+        command = stage.lstrip()
+        if command.startswith("(") and not command.startswith("(("):
+            command = command[1:]
+        for piece in _split_redirections(command):
+            if doc := _HEREDOC.match(piece):
+                return _HereDoc(doc[4], not (doc[2] or doc[3]), bool(doc[1]))
+    return None
+
+
+def _script_stages(text: str, powershell: bool) -> Iterator[str]:
+    for pipeline in _split_commands(text, script=True, powershell=powershell):
+        for stage, _ in pipeline:
+            yield stage
+
+
+def _inner_stages(text: str, powershell: bool, *, here_doc: bool = False) -> Iterator[str]:
+    for body in _substitutions(text, powershell=powershell, here_doc=here_doc):
+        if not powershell and body.startswith("(") and body.endswith(")"):
+            continue  # $((...)) is arithmetic.
+        if powershell:
+            body, _ = _powershell_code(body, False)
+        yield from _script_stages(body, powershell)
+
+
+def _shell_parts(source: str, powershell: bool) -> Iterator[tuple[int, str, str]]:
+    """Yield the physical source line and each stage, descending one level only."""
+    block_comment = False
+    doc = None
+    for number, line in enumerate(source.lstrip("\ufeff").splitlines(), 1):
+        if doc:
+            if (line.lstrip("\t") if doc.strip_tabs else line) == doc.end:
+                doc = None
+            elif doc.expand:
+                for part in _inner_stages(line, powershell, here_doc=True):
+                    yield number, line, part
+            continue
+        code = line
+        if powershell:
+            code, block_comment = _powershell_code(line, block_comment)
+        elif not _SHELL_HINT.search(line):
+            continue
+        if not code.strip() or code.lstrip().startswith("#"):
+            continue
+        for stage in _script_stages(code, powershell):
+            doc = _here_doc(stage, powershell) or doc
+            yield number, line, stage
+            if "$(" in stage or ("`" in stage and not powershell):
+                for part in _inner_stages(stage, powershell):
+                    yield number, line, part
 
 
 def shell_capabilities(source: str, *, powershell: bool = False) -> list[Capability]:
     """Inspect command positions, including pipelines and one level of substitution."""
     result = []
-    block_comment = False
-    delimiter = ""
-    for number, line in enumerate(source.lstrip("\ufeff").splitlines(), 1):
-        if delimiter:
-            if line.rstrip().lstrip("\t") == delimiter:
-                delimiter = ""
-            continue
-        if powershell:
-            if block_comment or line.lstrip().startswith("<#"):
-                block_comment = "#>" not in line
+    last: dict[str, int] = {}
+    for number, line, part in _shell_parts(source, powershell):
+        for name, word in _shell_stage(part, powershell):
+            if last.get(name) == number:
                 continue
-        elif not _SHELL_HINT.search(line):
-            continue
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        seen = set()
-        for pipeline in _split_commands(line, script=True):
-            for stage, outside in pipeline:
-                if powershell and stage.rstrip().endswith(("@'", '@"')):
-                    delimiter = stage.rstrip()[-1] + "@"
-                elif not powershell and "<<" in outside and (doc := _HEREDOC.search(stage)):
-                    delimiter = doc[2]
-                parts = [stage]
-                if "$(" in stage or ("`" in stage and not powershell):
-                    parts.extend(_substitutions(stage))
-                for part in parts:
-                    for name in _shell_stage(part, powershell):
-                        if name not in seen:
-                            snippet = _snippet(line if len(line) <= 160 else part)
-                            result.append(Capability(name, number, snippet))
-                            seen.add(name)
+            if len(line) <= 160:
+                snippet = _snippet(line)
+            else:
+                # The PowerShell reader normalizes path separators for matching.
+                evidence = part.lstrip()
+                column = (evidence.replace("\\", "/") if powershell else evidence).find(word)
+                snippet = _snippet(evidence, max(column, 0))
+            result.append(Capability(name, number, snippet))
+            last[name] = number
     return result
 
 
@@ -298,21 +403,60 @@ def _js_literal(token: str) -> str:
     return ""
 
 
+def _fetch_methods(source: str) -> set[int]:
+    """Mark fetch(...) followed by a body, pairing nested parentheses in one pass."""
+    methods: set[int] = set()
+    if "fetch" not in source:
+        return methods
+    pending: dict[int, int] = {}
+    depth = 0
+    previous = ""
+    for (word, at), (following, _) in pairwise(_js_tokens(source)):
+        # A call can itself precede an independent block on the next line.
+        if (
+            word == "fetch"
+            and following == "("
+            and previous
+            in {
+                "{",
+                "}",
+                ",",
+                ";",
+                "*",
+                "async",
+                "static",
+                "public",
+                "private",
+                "protected",
+                "override",
+            }
+        ):
+            pending[depth] = at
+        elif word == "(":
+            depth += 1
+        elif word == ")" and depth:
+            depth -= 1
+            candidate = pending.pop(depth, None)
+            if candidate is not None and following == "{":
+                methods.add(candidate)
+        previous = word
+    return methods
+
+
 def _js_hits(source: str) -> Iterator[tuple[str, int]]:
     # Only a small window is needed for a call, a member or a literal
     # argument. Keep offsets so a multiline call points back to the method.
+    methods = _fetch_methods(source)
     tokens = _js_tokens(source)
     end = ("", 0)
     before = previous = ""
-    current, second, third, fourth = (next(tokens, end) for _ in range(4))
+    current, second, third = (next(tokens, end) for _ in range(3))
     while current != end:
-        fifth = next(tokens, end)
+        fourth = next(tokens, end)
         word, at = current
         a, b, c = second[0], third[0], fourth[0]
         member = previous == "."
-        # A method definition such as { fetch(id) { ... } } is not a call.
-        method = (b, c) == (")", "{") or (c, fifth[0]) == (")", "{")
-        if word == "fetch" and a == "(" and previous != "function" and not method:
+        if word == "fetch" and a == "(" and previous != "function" and at not in methods:
             if not member or before in {"window", "globalThis", "self"}:
                 yield "network", at
         elif word in {"http", "https"} and not member and (a, b, c) == (".", "request", "("):
@@ -336,7 +480,7 @@ def _js_hits(source: str) -> Iterator[tuple[str, int]]:
             if path and word in _JS_WRITE and is_persistence_path(path):
                 yield "persistence", at
         before, previous = previous, word
-        current, second, third, fourth = second, third, fourth, fifth
+        current, second, third = second, third, fourth
 
 
 def javascript_capabilities(source: str) -> list[Capability]:

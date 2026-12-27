@@ -34,6 +34,22 @@ def test_script_capabilities_stay_fast(filename, payload):
     assert elapsed < BUDGET_SECONDS, elapsed
 
 
+@pytest.mark.parametrize(
+    "filename, payload",
+    [
+        ("script.js", "fetch(" * 10_000 + "url" + ")" * 10_000),
+        ("script.ps1", "Write-Host ok <# ; curl $url #> " * 10_000),
+        ("script.sh", "cat <<END >notes\n" + "$(echo ok; printenv LANG)" * 5_000 + "\nEND"),
+    ],
+    ids=["nested_calls", "inline_comments", "expandable_text"],
+)
+def test_script_capability_delimiters_stay_fast(filename, payload):
+    start = time.perf_counter()
+    script_capabilities(payload, filename)
+    elapsed = time.perf_counter() - start
+    assert elapsed < BUDGET_SECONDS, elapsed
+
+
 @pytest.mark.parametrize("rule", ALL_RULES, ids=lambda r: r.id)
 @pytest.mark.parametrize(
     "input_name,payload", HOSTILE_INPUTS, ids=[name for name, _ in HOSTILE_INPUTS]

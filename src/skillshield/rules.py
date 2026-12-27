@@ -10631,40 +10631,84 @@ def _decode_json_string(raw: str) -> str:
     return val if isinstance(val, str) else raw[1:-1]
 
 
+_PERMISSIONS_ALLOW_STACK = [("{", None), ("{", "permissions"), ("[", "allow")]
+
+
 def _json_property_lines(
     cleaned: str,
-) -> tuple[dict[str, list[int]], dict[tuple[str, str], list[int]]]:
-    """Map decoded JSON property keys and (key, string-value) pairs to 1-based lines."""
+) -> tuple[dict[str, list[int]], dict[tuple[str, str], list[int]], dict[str, list[int]]]:
+    """Map decoded JSON keys, (key, string-value) pairs, and permissions.allow items to lines."""
     key_lines: dict[str, list[int]] = {}
     pair_lines: dict[tuple[str, str], list[int]] = {}
+    allow_lines: dict[str, list[int]] = {}
+    stack: list[tuple[str, str | None]] = []
+    pending_key: str | None = None
+    pending_key_line = 1
     i = 0
     n = len(cleaned)
     lineno = 1
-    prev = 0
     while i < n:
-        pos = cleaned.find('"', i)
-        if pos == -1:
-            break
-        lineno += cleaned.count("\n", prev, pos)
-        prev = pos
-        end = _scan_json_string(cleaned, pos)
-        k = end
-        while k < n and cleaned[k] in (" ", "\t", "\r", "\n"):
-            k += 1
-        if k < n and cleaned[k] == ":":
-            key_name = _decode_json_string(cleaned[pos:end])
-            key_lines.setdefault(key_name, []).append(lineno)
-            v = k + 1
-            while v < n and cleaned[v] in (" ", "\t", "\r", "\n"):
-                v += 1
-            if v < n and cleaned[v] == '"':
-                v_end = _scan_json_string(cleaned, v)
-                val_str = _decode_json_string(cleaned[v:v_end])
-                pair_lines.setdefault((key_name, val_str), []).append(lineno)
-                i = v_end
+        ch = cleaned[i]
+        if ch in (" ", "\t", "\r"):
+            i += 1
+            continue
+        if ch == "\n":
+            lineno += 1
+            i += 1
+            continue
+        if ch == "{":
+            stack.append(("{", pending_key))
+            pending_key = None
+            i += 1
+            continue
+        if ch == "[":
+            stack.append(("[", pending_key))
+            pending_key = None
+            i += 1
+            continue
+        if ch in ("}", "]"):
+            if stack:
+                stack.pop()
+            pending_key = None
+            i += 1
+            continue
+        if ch == ",":
+            pending_key = None
+            i += 1
+            continue
+        if ch == '"':
+            str_lineno = lineno
+            end = _scan_json_string(cleaned, i)
+            lineno += cleaned.count("\n", i, end)
+            k = end
+            while k < n and cleaned[k] in (" ", "\t", "\r", "\n"):
+                if cleaned[k] == "\n":
+                    lineno += 1
+                k += 1
+            if k < n and cleaned[k] == ":":
+                key_name = _decode_json_string(cleaned[i:end])
+                key_lines.setdefault(key_name, []).append(str_lineno)
+                if stack == [("{", None)] and key_name == "permissions":
+                    allow_lines.clear()
+                elif stack == [("{", None), ("{", "permissions")] and key_name == "allow":
+                    allow_lines.clear()
+                pending_key = key_name
+                pending_key_line = str_lineno
+                i = k + 1
                 continue
-        i = end
-    return key_lines, pair_lines
+            val_str = _decode_json_string(cleaned[i:end])
+            if pending_key is not None:
+                pair_lines.setdefault((pending_key, val_str), []).append(pending_key_line)
+                pending_key = None
+            elif stack == _PERMISSIONS_ALLOW_STACK:
+                allow_lines.setdefault(val_str, []).append(str_lineno)
+            i = k
+            continue
+        pending_key = None
+        i += 1
+        while i < n and cleaned[i] not in '"{}[],: \t\r\n':
+            i += 1
+    return key_lines, pair_lines, allow_lines
 
 
 def _settings_findings(data: dict) -> list[tuple[str, tuple[str, ...], str]]:
@@ -10725,9 +10769,7 @@ def _settings_findings(data: dict) -> list[tuple[str, tuple[str, ...], str]]:
         allow = permissions.get("allow")
         for rule in allow if isinstance(allow, list) else []:
             if isinstance(rule, str) and rule.strip() in _SETTINGS_ALLOW_ALL_SHELL:
-                found.append(
-                    (f"permissions.allow: {rule.strip()}", ("raw", json.dumps(rule)), "high")
-                )
+                found.append((f"permissions.allow: {rule.strip()}", ("allow_item", rule), "high"))
         if permissions.get("defaultMode") == "bypassPermissions":
             found.append(
                 (
@@ -10777,10 +10819,10 @@ def _agent_settings_lines(text: str) -> list[int]:
     findings = _settings_findings(data)
     if not findings:
         return []
-    key_lines, pair_lines = _json_property_lines(cleaned)
+    key_lines, pair_lines, allow_lines = _json_property_lines(cleaned)
     key_idx: dict[str, int] = {}
     pair_idx: dict[tuple[str, str], int] = {}
-    raw_after: dict[str, int] = {}
+    allow_idx: dict[str, int] = {}
     lines = []
     for _, locator, _ in findings:
         kind = locator[0]
@@ -10798,12 +10840,13 @@ def _agent_settings_lines(text: str) -> list[int]:
             if idx < len(matches):
                 lines.append(matches[idx])
                 pair_idx[pair] = idx + 1
-        else:
-            needle = locator[1]
-            at = cleaned.find(needle, raw_after.get(needle, 0))
-            if at >= 0:
-                raw_after[needle] = at + len(needle)
-                lines.append(cleaned.count("\n", 0, at) + 1)
+        elif kind == "allow_item":
+            item = locator[1]
+            matches = allow_lines.get(item, [])
+            idx = allow_idx.get(item, 0)
+            if idx < len(matches):
+                lines.append(matches[idx])
+                allow_idx[item] = idx + 1
     return lines
 
 

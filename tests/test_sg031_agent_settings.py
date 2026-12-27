@@ -447,6 +447,65 @@ def test_vscode_settings_line_ignores_earlier_string_value_with_same_name(tmp_pa
     assert finding.line_numbers == [4]
 
 
+def test_permissions_allow_unicode_escaped_reports_exact_item_line(tmp_path):
+    text = (
+        "{\n"
+        '  "\\u0070ermissions": {\n'
+        '    "\\u0061llow": [\n'
+        '      "Read",\n'
+        '      "\\u0042ash"\n'
+        "    ]\n"
+        "  }\n"
+        "}\n"
+    )
+    finding = _finding(_scan(tmp_path, text))
+    assert finding is not None
+    assert finding.severity == Severity.HIGH
+    assert finding.snippets == ["permissions.allow: Bash"]
+    assert finding.line_numbers == [5]
+
+
+def test_permissions_allow_line_ignores_earlier_bash_outside_allow(tmp_path):
+    text = (
+        "{\n"
+        '  "note": "Bash",\n'
+        '  "other": ["Bash"],\n'
+        '  "permissions": {\n'
+        '    "deny": ["Bash"],\n'
+        '    "allow": [\n'
+        '      "Bash"\n'
+        "    ]\n"
+        "  }\n"
+        "}\n"
+    )
+    finding = _finding(_scan(tmp_path, text))
+    assert finding is not None
+    assert finding.line_numbers == [7]
+
+
+def test_permissions_allow_multiple_items_report_each_line(tmp_path):
+    text = (
+        "{\n"
+        '  "permissions": {\n'
+        '    "allow": [\n'
+        '      "Bash",\n'
+        '      "Read",\n'
+        '      "Bash(*)",\n'
+        '      "Bash(:*)"\n'
+        "    ]\n"
+        "  }\n"
+        "}\n"
+    )
+    finding = _finding(_scan(tmp_path, text))
+    assert finding is not None
+    assert finding.snippets == [
+        "permissions.allow: Bash",
+        "permissions.allow: Bash(*)",
+        "permissions.allow: Bash(:*)",
+    ]
+    assert finding.line_numbers == [4, 6, 7]
+
+
 def test_long_run_of_trigger_words_is_fast():
     import time
 

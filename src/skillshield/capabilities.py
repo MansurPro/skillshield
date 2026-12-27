@@ -27,6 +27,7 @@ from __future__ import annotations
 import ast
 import posixpath
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from skillshield.rules import _AUTOSTART_PLACE as _AUTOSTART_PATH
@@ -70,6 +71,11 @@ _SNIPPET_CHARS = 160
 # No path is longer than this. A longer resolved string is treated as unknown, so a script
 # that doubles a string in a loop of assignments cannot make the extractor allocate it.
 _MAX_STRING = 4096
+# How many functions, lambdas, comprehensions and branches deep the walk goes.
+_MAX_DEPTH = 100
+_MISSING = object()
+# `try: ... except* E:` (Python 3.11 and later).
+_TRY_STAR: tuple[type, ...] = (ast.TryStar,) if hasattr(ast, "TryStar") else ()
 
 
 @dataclass(frozen=True)
@@ -140,6 +146,22 @@ def _join(parts: list[str]) -> str | None:
     return path
 
 
+def _parameters(args: ast.arguments) -> list[ast.arg]:
+    every = (*args.posonlyargs, *args.args, args.vararg, *args.kwonlyargs, args.kwarg)
+    return [a for a in every if a is not None]
+
+
+def _captures(pattern: ast.AST) -> list[str]:
+    """The names a match pattern binds: `case p`, `case [*rest]`, `case {**rest}`, `as x`."""
+    names = []
+    for node in ast.walk(pattern):
+        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            names.append(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.append(node.rest)
+    return names
+
+
 def _target_names(target: ast.AST) -> list[str]:
     return [
         n.id for n in ast.walk(target) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
@@ -185,6 +207,7 @@ class _Finder:
         # form feed and other separators that str.splitlines() also splits on.
         self.lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         self.scopes = [_Scope("module")]
+        self.depth = 0
         self.found: dict[tuple[str, int], Capability] = {}
 
     def run(self, tree: ast.Module) -> list[Capability]:
@@ -230,18 +253,65 @@ class _Finder:
         for statement in body:
             self._statement(statement)
 
+    def _nested(self, visit: Callable[[], None], scope: _Scope | None = None) -> None:
+        """Run `visit` one level deeper, in `scope` if given.
+
+        Past _MAX_DEPTH levels the part is skipped, so a script of a thousand nested lambdas
+        cannot exhaust the stack, and what was found elsewhere is kept.
+        """
+        if self.depth >= _MAX_DEPTH:
+            return
+        self.depth += 1
+        if scope is not None:
+            self.scopes.append(scope)
+        try:
+            visit()
+        finally:
+            if scope is not None:
+                self.scopes.pop()
+            self.depth -= 1
+
+    def _branches(self, branches: list[Callable[[], None]]) -> None:
+        """Run branches that exclude each other, each from the bindings before them.
+
+        A name the branches leave with the same value keeps it; one they disagree on, or that
+        only some of them bind, is unknown afterwards.
+        """
+        scope = self.scopes[-1]
+        before = (dict(scope.names), dict(scope.strings))
+        after = []
+        for branch in branches:
+            scope.names, scope.strings = dict(before[0]), dict(before[1])
+            self._nested(branch)
+            after.append((scope.names, scope.strings))
+        merged: list[dict[str, str | None]] = []
+        for table in (0, 1):
+            keys = set().union(*(a[table] for a in after))
+            values: dict[str, str | None] = {}
+            for key in keys:
+                seen = {a[table].get(key, _MISSING) for a in after}
+                only = seen.pop() if len(seen) == 1 else None
+                values[key] = None if only is _MISSING else only
+            merged.append(values)
+        scope.names, scope.strings = merged[0], merged[1]
+
     def _statement(self, node: ast.stmt) -> None:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             self._import(node)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            self._exprs(node.decorator_list)
+            # Decorators, defaults and annotations run when the function is defined, before
+            # its name is bound; the body runs later, in a scope of its own.
+            args = node.args
+            self._exprs(
+                [*node.decorator_list, *args.defaults, *[d for d in args.kw_defaults if d]]
+                + [a.annotation for a in _parameters(args) if a.annotation is not None]
+                + ([node.returns] if node.returns is not None else [])
+            )
             self._bind(node.name)
-            self._function(node.args, node.body)
+            self._nested(lambda: self._function_body(args, node.body), _Scope("function"))
         elif isinstance(node, ast.ClassDef):
             self._exprs(node.decorator_list + node.bases + [k.value for k in node.keywords])
-            self.scopes.append(_Scope("class"))
-            self._block(node.body)
-            self.scopes.pop()
+            self._nested(lambda: self._block(node.body), _Scope("class"))
             self._bind(node.name)
         elif isinstance(node, ast.Assign):
             self._exprs([node.value, *node.targets])
@@ -249,20 +319,29 @@ class _Finder:
             for target in node.targets:
                 self._assign(target, value)
         elif isinstance(node, ast.AnnAssign):
-            if node.value is None:
-                return  # an annotation alone binds nothing
-            self._exprs([node.value, node.target])
-            self._assign(node.target, self._string(node.value))
+            # The annotation is evaluated either way; only an assigned value binds the name.
+            self._exprs([node.annotation] + ([node.value] if node.value is not None else []))
+            if node.value is not None:
+                self._exprs([node.target])
+                self._assign(node.target, self._string(node.value))
         elif isinstance(node, ast.AugAssign):
             self._exprs([node.value, node.target])
             value = None
             if isinstance(node.target, ast.Name) and isinstance(node.op, ast.Add):
                 value = self._string(ast.BinOp(node.target, ast.Add(), node.value))
             self._assign(node.target, value)
-        elif isinstance(node, (ast.For, ast.AsyncFor)):
-            self._exprs([node.iter])
-            self._assign(node.target, None)
-            self._block(node.body)
+        elif isinstance(node, ast.If):
+            self._if(node)
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            self._exprs([node.iter] if isinstance(node, (ast.For, ast.AsyncFor)) else [node.test])
+
+            def loop() -> None:
+                if isinstance(node, (ast.For, ast.AsyncFor)):
+                    self._assign(node.target, None)
+                self._block(node.body)
+
+            # The body may run or not.
+            self._branches([loop, lambda: None])
             self._block(node.orelse)
         elif isinstance(node, (ast.With, ast.AsyncWith)):
             for item in node.items:
@@ -270,69 +349,125 @@ class _Finder:
                 if item.optional_vars is not None:
                     self._assign(item.optional_vars, None)
             self._block(node.body)
+        elif isinstance(node, (ast.Try, *_TRY_STAR)):
+            self._try(node)
+        elif isinstance(node, ast.Match):
+            self._match(node)
         elif isinstance(node, ast.Delete):
             for target in node.targets:
                 self._exprs([target])
                 self._assign(target, None)
         else:
-            self._fields(node)
+            # Return, Expr, Raise, Assert and the rest: only expressions.
+            self._exprs([c for c in ast.iter_child_nodes(node) if isinstance(c, ast.expr)])
 
-    def _fields(self, node: ast.AST) -> None:
-        """Visit a statement's parts in order: its expressions, then its nested blocks."""
-        for _, value in ast.iter_fields(node):
-            items = value if isinstance(value, list) else [value]
-            for item in items:
-                if isinstance(item, ast.stmt):
-                    self._statement(item)
-                elif isinstance(item, ast.ExceptHandler):
-                    self._exprs([item.type] if item.type is not None else [])
-                    if item.name:
-                        self._bind(item.name)
-                    self._block(item.body)
-                elif isinstance(item, ast.match_case):
-                    self._exprs([item.guard] if item.guard is not None else [])
-                    self._block(item.body)
-                elif isinstance(item, ast.AST):
-                    self._exprs([item])
+    def _if(self, node: ast.If) -> None:
+        # An elif chain is read as one list of branches, without recursing per elif.
+        branches: list[Callable[[], None]] = []
+        current: ast.If | None = node
+        while current is not None:
+            self._exprs([current.test])
+            body = current.body
+            branches.append(lambda body=body: self._block(body))
+            orelse = current.orelse
+            if len(orelse) == 1 and isinstance(orelse[0], ast.If):
+                current = orelse[0]
+            else:
+                branches.append(lambda orelse=orelse: self._block(orelse))
+                current = None
+        self._branches(branches)
 
-    def _function(self, args: ast.arguments, body: list[ast.stmt]) -> None:
-        self._exprs([d for d in args.defaults + args.kw_defaults if d is not None])
-        self.scopes.append(_Scope("function"))
-        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
-            if arg is not None:
-                self._bind(arg.arg)
+    def _try(self, node: ast.Try) -> None:
+        def handler_branch(handler: ast.ExceptHandler) -> Callable[[], None]:
+            def run() -> None:
+                if handler.type is not None:
+                    self._exprs([handler.type])
+                if handler.name:
+                    self._bind(handler.name)
+                self._block(handler.body)
+
+            return run
+
+        def success() -> None:
+            self._block(node.body)
+            self._block(node.orelse)
+
+        # The body may stop anywhere, so a handler starts from the bindings before it.
+        self._branches([success, *(handler_branch(h) for h in node.handlers)])
+        self._block(node.finalbody)
+
+    def _match(self, node: ast.Match) -> None:
+        self._exprs([node.subject])
+
+        def case_branch(case: ast.match_case) -> Callable[[], None]:
+            def run() -> None:
+                # A capture pattern binds the subject, or part of it, to a name.
+                for name in _captures(case.pattern):
+                    self._bind(name)
+                self._exprs([n for n in ast.walk(case.pattern) if isinstance(n, ast.expr)])
+                if case.guard is not None:
+                    self._exprs([case.guard])
+                self._block(case.body)
+
+            return run
+
+        # No case may match, so the bindings before the match are one of the outcomes.
+        self._branches([*(case_branch(c) for c in node.cases), lambda: None])
+
+    def _function_body(self, args: ast.arguments, body: list[ast.stmt]) -> None:
+        for arg in _parameters(args):
+            self._bind(arg.arg)
         self._block(body)
-        self.scopes.pop()
 
     # -- expressions -----------------------------------------------------------------------------
     def _exprs(self, nodes: list[ast.AST]) -> None:
-        """Visit expressions without recursing, so a deeply nested one cannot exhaust the stack."""
+        """Visit expressions without recursing, so a deeply nested one cannot exhaust the stack.
+
+        Only a lambda, a comprehension and `:=` go one level deeper.
+        """
         stack = list(reversed(nodes))
         while stack:
             node = stack.pop()
             if isinstance(node, ast.Lambda):
-                self._exprs([d for d in node.args.defaults + node.args.kw_defaults if d])
-                self.scopes.append(_Scope("function"))
-                for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
-                    self._bind(arg.arg)
-                self._exprs([node.body])
-                self.scopes.pop()
+                args = node.args
+                self._exprs([*args.defaults, *[d for d in args.kw_defaults if d]])
+                self._nested(lambda node=node: self._lambda_body(node), _Scope("function"))
                 continue
             if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
-                self.scopes.append(_Scope("function"))
-                for generator in node.generators:
-                    self._assign(generator.target, None)
-                self._exprs(list(ast.iter_child_nodes(node)))
-                self.scopes.pop()
+                # The first iterable runs in the enclosing scope, before any target is bound.
+                self._exprs([node.generators[0].iter])
+                self._nested(lambda node=node: self._comprehension_body(node), _Scope("function"))
                 continue
             if isinstance(node, ast.NamedExpr):
-                self._assign(node.target, self._string(node.value))
+                # The value is read with the old binding, then the name takes the new one.
+                value = self._string(node.value)
+                self._nested(lambda node=node: self._exprs([node.value]))
+                self._assign(node.target, value)
+                continue
             if isinstance(node, ast.Call):
                 self._call(node)
             elif isinstance(node, (ast.Attribute, ast.Name)) and isinstance(node.ctx, ast.Load):
                 if self._dotted(node) == "os.environ":
                     self._add("environment", node)
             stack.extend(reversed(list(ast.iter_child_nodes(node))))
+
+    def _lambda_body(self, node: ast.Lambda) -> None:
+        for arg in _parameters(node.args):
+            self._bind(arg.arg)
+        self._exprs([node.body])
+
+    def _comprehension_body(
+        self, node: ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp
+    ) -> None:
+        for index, generator in enumerate(node.generators):
+            if index:
+                self._exprs([generator.iter])
+            self._assign(generator.target, None)
+            self._exprs(generator.ifs)
+        if isinstance(node, ast.DictComp):
+            self._exprs([node.key, node.value])
+        else:
+            self._exprs([node.elt])
 
     # -- imports ---------------------------------------------------------------------------------
     def _import(self, node: ast.Import | ast.ImportFrom) -> None:

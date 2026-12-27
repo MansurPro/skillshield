@@ -473,3 +473,126 @@ def test_line_numbers_follow_the_parser_not_str_splitlines():
     """A form feed or a Unicode line separator does not end a line for Python."""
     caps = python_capabilities("# note\fmore\u2028still\nimport os\nopen('.env').read()\n")
     assert caps == [Capability("secrets", 3, "open('.env').read()")]
+
+
+# ── evaluation order inside definitions, branches and expressions ─
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'p = ".env"\nmatch x:\n    case p:\n        pass\nopen(p).read()\n',
+        'p = ".env"\nmatch x:\n    case [*p]:\n        pass\nopen(p).read()\n',
+        'p = ".env"\nmatch x:\n    case {**p}:\n        pass\nopen(p).read()\n',
+        'p = ".env"\nmatch x:\n    case str() as p:\n        pass\nopen(p).read()\n',
+    ],
+)
+def test_a_match_capture_replaces_the_old_value(source):
+    assert "secrets" not in _names(source)
+
+
+def test_a_match_case_that_binds_nothing_keeps_the_value():
+    assert _names('p = ".env"\nmatch x:\n    case 1:\n        pass\nopen(p).read()\n') == {
+        "secrets"
+    }
+
+
+def test_defaults_are_read_before_the_function_name_is_bound():
+    assert _caps("""
+        import os as launch
+        def launch(result=launch.system("echo example")):
+            pass
+    """) == [("shell", 2)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'token: __import__("socket")\n',
+        'token: __import__("socket") = None\n',
+        'def fetch(x: __import__("socket")):\n    pass\n',
+        'def fetch() -> __import__("socket"):\n    pass\n',
+    ],
+)
+def test_annotations_are_read(source):
+    assert _names(source) == {"network"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'import os\nif flag:\n    os = None\nelse:\n    os.system("echo example")\n',
+        'import os\nif a:\n    os = None\nelif b:\n    os = 1\nelse:\n    os.system("echo example")\n',
+        'import os\ntry:\n    os = None\nexcept ValueError:\n    os.system("echo example")\n',
+        'import os\nmatch x:\n    case 1:\n        os = None\n    case _:\n        os.system("echo example")\n',
+    ],
+)
+def test_one_branch_does_not_change_the_names_another_branch_sees(source):
+    assert _names(source) == {"shell"}
+
+
+@pytest.mark.parametrize(
+    "source, found",
+    [
+        # Branches that disagree leave the name unknown after them.
+        ('p = ".env"\nif flag:\n    p = input()\nopen(p).read()\n', set()),
+        ('p = ".env"\nwhile flag:\n    p = input()\nopen(p).read()\n', set()),
+        (
+            'p = ".env"\ntry:\n    p = input()\nexcept ValueError:\n    pass\nopen(p).read()\n',
+            set(),
+        ),
+        # Branches that agree keep it.
+        ('if flag:\n    p = ".env"\nelse:\n    p = ".env"\nopen(p).read()\n', {"secrets"}),
+        ('p = ".env"\nif flag:\n    print(p)\nopen(p).read()\n', {"secrets"}),
+        ('p = ".env"\nfor line in lines:\n    print(line)\nopen(p).read()\n', {"secrets"}),
+        # finally runs after the try and its handlers, whichever ran.
+        ('try:\n    pass\nfinally:\n    p = ".env"\nopen(p).read()\n', {"secrets"}),
+    ],
+)
+def test_names_after_branches(source, found):
+    assert _names(source) == found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'p = ".env"\nf = lambda *p: open(p).read()\n',
+        'p = ".env"\nf = lambda **p: open(p).read()\n',
+        'p = ".env"\ndef load(*p):\n    return open(p).read()\n',
+    ],
+)
+def test_star_parameters_hide_the_module_value(source):
+    assert "secrets" not in _names(source)
+
+
+def test_the_first_comprehension_iterable_is_read_in_the_enclosing_scope():
+    assert _names('import os as m\n[m for m in [m.system("echo example")]]\n') == {"shell"}
+
+
+def test_a_later_comprehension_iterable_sees_the_earlier_target():
+    assert _names('p = ".env"\n[q for p in ["README.md"] for q in open(p)]\n') == set()
+
+
+def test_an_assignment_expression_reads_its_value_before_rebinding():
+    assert _caps('p = ".env"\ncontent = (p := open(p).read())\nopen(p)\n') == [("secrets", 2)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import socket\nf = " + "lambda: " * 1200 + "0\n",
+        "import socket\nif a0:\n    pass\n"
+        + "".join(f"elif a{i}:\n    pass\n" for i in range(1, 1200)),
+    ],
+)
+def test_deep_nesting_keeps_the_other_findings(source):
+    assert _names(source) == {"network"}
+
+
+def test_a_long_elif_chain_is_read_to_the_end():
+    source = (
+        "import os\nif a0:\n    pass\n"
+        + "".join(f"elif a{i}:\n    pass\n" for i in range(1, 1200))
+        + "else:\n    os.system('echo example')\n"
+    )
+    assert _names(source) == {"shell"}

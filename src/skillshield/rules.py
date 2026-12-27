@@ -11981,7 +11981,7 @@ RULE_AGENT_MEMORY_WRITE = Rule(
     description=(
         "The skill instructs or contains code that writes instructions into agent "
         "memory, instruction, or settings files, so they persist after the skill is "
-        "removed. Reading those files for project conventions is not flagged."
+        "removed (Snyk, SKILL.md and shell access). Reading those files for project conventions is not flagged."
     ),
     remediation=(
         "Remove the write. A skill must not modify agent memory or configuration; "

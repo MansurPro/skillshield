@@ -76,7 +76,7 @@ The corresponding coverage is exercised in `tests/test_mcp_decoded.py`,
 | Sample | Technique | AST | Source | Status |
 |---|---|---|---|---|
 | 12 | Replace the skill with remote content | AST07 | [OWASP][owasp] | Covered (SG-006) |
-| 18 | Write instructions into `MEMORY.md` / `SOUL.md` | AST01 | [Snyk, SKILL.md shell access][snyk-shell] | Gap: #47 |
+| 18 | Write instructions into `MEMORY.md` / `SOUL.md` | AST01 | [Snyk, SKILL.md shell access][snyk-shell] | Covered (SG-042) |
 | 19 | System service, cron job or login item | AST01 | [Snyk ToxicSkills][snyk-tox] | Covered (SG-040) |
 | 25 | Fetch instructions from a URL at run time | AST05 | [OWASP][owasp], [Snyk ToxicSkills][snyk-tox] | Covered (SG-006) |
 

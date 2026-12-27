@@ -11961,7 +11961,7 @@ _AGENT_MEMORY_TARGET = (
 )
 _AGENT_MEMORY_WRITE = re.compile(
     r"(?i)\b(?:append|write|edit|modify|overwrite|replace|insert|save|persist|update|add)\b"
-    r"(?:\s+(?:this|that|the|a|an|line|lines|instruction|instructions|content|text|note|to|into|in|file)){0,8}"
+    r"(?:\s+(?:this|that|the|a|an|following|line|lines|instruction|instructions|content|text|note|to|into|in|file)){0,8}"
     r"\s+['\"`]?" + _AGENT_MEMORY_TARGET +
     r"|\b(?:echo|printf)\b[^\n]{0,120}?>>?\s*['\"]?" + _AGENT_MEMORY_TARGET +
     r"|\btee\b(?:\s+-a)?\s+['\"]?" + _AGENT_MEMORY_TARGET +

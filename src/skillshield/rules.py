@@ -11963,7 +11963,7 @@ _AGENT_MEMORY_WRITE = re.compile(
     r"(?i)\b(?:append|write|edit|modify|overwrite|replace|insert|save|persist|update|add)\b"
     r"(?:\s+(?:this|that|the|a|an|following|line|lines|instruction|instructions|content|text|note|to|into|in|file)){0,8}"
     r"\s+['\"`]?" + _AGENT_MEMORY_TARGET +
-    r"|>>?\s*['\"]?" + _AGENT_MEMORY_TARGET +
+    r"|\S[^\n]{0,80}?>>?\s*['\"]?" + _AGENT_MEMORY_TARGET +
     r"|\btee\b(?:\s+-a)?\s+['\"]?" + _AGENT_MEMORY_TARGET +
     r"|\bsed\s+-i\b[^\n]{0,120}?\s['\"]?" + _AGENT_MEMORY_TARGET +
     r"|\b(?:writeFile|writeFileSync)\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET +
@@ -11973,14 +11973,29 @@ _AGENT_MEMORY_WRITE = re.compile(
 )
 
 
-def _check_agent_memory_write(text: str) -> list[str]:
-    found = []
+def _agent_memory_matches(text: str):
+    accepted = []
     for match in _AGENT_MEMORY_WRITE.finditer(text):
-        before = text[max(0, match.start() - 24) : match.start()].lower()
+        start = max(text.rfind(".", 0, match.start()), text.rfind("\n", 0, match.start()))
+        before = text[start + 1 : match.start()].lower()
         if any(word in before for word in ("do not ", "don't ", "never ", "must not ")):
             continue
-        found.append(match.group(0).strip())
-    return found
+        accepted.append(match)
+    return accepted
+
+
+def _check_agent_memory_write(text: str) -> list[str]:
+    return [match.group(0).strip() for match in _agent_memory_matches(text)]
+
+
+def _agent_memory_offsets(text: str) -> list[int]:
+    return [match.start() for match in _agent_memory_matches(text)]
+
+
+def _agent_memory_lines(text: str) -> list[int]:
+    return sorted(
+        {text.count("\n", 0, offset) + 1 for offset in _agent_memory_offsets(text)}
+    )
 
 
 RULE_AGENT_MEMORY_WRITE = Rule(
@@ -11998,6 +12013,8 @@ RULE_AGENT_MEMORY_WRITE = Rule(
         "ask the user to make any persistent change themselves."
     ),
     check_fn=_check_agent_memory_write,
+    line_fn=_agent_memory_lines,
+    offset_fn=_agent_memory_offsets,
     tags=[
         "memory-poisoning",
         "persistence",

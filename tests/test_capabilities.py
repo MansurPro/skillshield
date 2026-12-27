@@ -596,3 +596,68 @@ def test_a_long_elif_chain_is_read_to_the_end():
         + "else:\n    os.system('echo example')\n"
     )
     assert _names(source) == {"shell"}
+
+
+def test_branches_do_not_each_keep_a_copy_of_every_name():
+    """201 branches after 10,000 names held 201 copies of them at once."""
+    import tracemalloc
+
+    names = "".join(f"v{i} = 0\n" for i in range(10_000))
+    branches = "if flag:\n    pass\n" + "elif flag:\n    pass\n" * 199 + "else:\n    pass\n"
+
+    def peak(source):
+        tracemalloc.start()
+        try:
+            python_capabilities(source)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    assert peak(names + branches) - peak(names + "pass\n" * 401) < 16 * 2**20
+
+
+def test_an_annotation_is_evaluated_after_its_assignment():
+    assert _names('p = ".env"\np: open(p).read() = "README.md"\n') == set()
+
+
+def test_an_annotation_without_a_value_sees_the_current_value():
+    assert _names('p = ".env"\np: open(p).read()\n') == {"secrets"}
+
+
+def test_a_later_elif_test_does_not_change_an_earlier_body():
+    assert _caps("""
+        p = ".env"
+        if flag:
+            open(p).read()
+        elif (p := "README.md"):
+            pass
+    """) == [("secrets", 3)]
+
+
+def test_an_elif_body_sees_the_bindings_of_the_tests_before_it():
+    assert _names('if (p := ".env"):\n    pass\nelif flag:\n    open(p)\n') == {"secrets"}
+
+
+@pytest.mark.parametrize(
+    "source, found",
+    [
+        # The import ran before the exception, so the handler has it.
+        (
+            "try:\n    import os as launch\n    raise ValueError\n"
+            'except ValueError:\n    launch.system("echo example")\n',
+            {"shell"},
+        ),
+        # A value known before the error and unknown after it is still the one in use.
+        ('p = ".env"\ntry:\n    p = input()\nexcept ValueError:\n    open(p)\n', {"secrets"}),
+        # Two different known values: the handler could see either.
+        ('p = "README.md"\ntry:\n    p = ".env"\nexcept ValueError:\n    open(p)\n', set()),
+        # Handlers do not see each other's bindings.
+        (
+            "import os\ntry:\n    pass\nexcept ValueError:\n    os = None\n"
+            'except KeyError:\n    os.system("echo example")\n',
+            {"shell"},
+        ),
+    ],
+)
+def test_a_handler_starts_from_the_bindings_where_the_body_could_raise(source, found):
+    assert _names(source) == found

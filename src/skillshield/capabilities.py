@@ -74,6 +74,7 @@ _MAX_STRING = 4096
 # How many functions, lambdas, comprehensions and branches deep the walk goes.
 _MAX_DEPTH = 100
 _MISSING = object()
+_State = tuple[dict[str, "str | None"], dict[str, "str | None"]]
 # `try: ... except* E:` (Python 3.11 and later).
 _TRY_STAR: tuple[type, ...] = (ast.TryStar,) if hasattr(ast, "TryStar") else ()
 
@@ -271,29 +272,53 @@ class _Finder:
                 self.scopes.pop()
             self.depth -= 1
 
-    def _branches(self, branches: list[Callable[[], None]]) -> None:
-        """Run branches that exclude each other, each from the bindings before them.
+    # A scope's bindings at one point: (names, strings).
+    def _snapshot(self) -> tuple[dict[str, str | None], dict[str, str | None]]:
+        scope = self.scopes[-1]
+        return dict(scope.names), dict(scope.strings)
 
-        A name the branches leave with the same value keeps it; one they disagree on, or that
-        only some of them bind, is unknown afterwards.
+    def _restore(self, state: tuple[dict[str, str | None], dict[str, str | None]]) -> None:
+        scope = self.scopes[-1]
+        scope.names, scope.strings = dict(state[0]), dict(state[1])
+
+    def _merge(self, merged: _State | None, keep_known: bool = False) -> _State:
+        """Fold the current bindings into `merged`, the outcome of the branches so far.
+
+        A name every branch leaves with the same value keeps it; one they disagree on, or that
+        only some of them bind, is unknown. With `keep_known`, a value known in some and
+        unknown or unbound in the others is kept: an exception handler can only use a name
+        that was bound when the exception was raised. Each branch is folded in as it ends, so
+        only one copy of the bindings is held however many branches there are.
         """
         scope = self.scopes[-1]
-        before = (dict(scope.names), dict(scope.strings))
-        after = []
+        current = (scope.names, scope.strings)
+        if merged is None:
+            return dict(current[0]), dict(current[1])
+        for kept, new in zip(merged, current):
+            if kept == new:
+                continue  # the common case, compared without a loop in Python
+            for key in kept.keys() | new.keys():
+                old, value = kept.get(key, _MISSING), new.get(key, _MISSING)
+                if old == value and old is not _MISSING:
+                    continue
+                if keep_known and old in (_MISSING, None):
+                    kept[key] = None if value is _MISSING else value
+                elif keep_known and value in (_MISSING, None):
+                    kept[key] = None if old is _MISSING else old
+                else:
+                    kept[key] = None
+        return merged
+
+    def _branches(self, branches: list[Callable[[], None]]) -> None:
+        """Run branches that exclude each other, each from the bindings before them."""
+        before = self._snapshot()
+        merged: _State | None = None
         for branch in branches:
-            scope.names, scope.strings = dict(before[0]), dict(before[1])
+            self._restore(before)
             self._nested(branch)
-            after.append((scope.names, scope.strings))
-        merged: list[dict[str, str | None]] = []
-        for table in (0, 1):
-            keys = set().union(*(a[table] for a in after))
-            values: dict[str, str | None] = {}
-            for key in keys:
-                seen = {a[table].get(key, _MISSING) for a in after}
-                only = seen.pop() if len(seen) == 1 else None
-                values[key] = None if only is _MISSING else only
-            merged.append(values)
-        scope.names, scope.strings = merged[0], merged[1]
+            merged = self._merge(merged)
+        if merged is not None:
+            self._restore(merged)
 
     def _statement(self, node: ast.stmt) -> None:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -319,11 +344,11 @@ class _Finder:
             for target in node.targets:
                 self._assign(target, value)
         elif isinstance(node, ast.AnnAssign):
-            # The annotation is evaluated either way; only an assigned value binds the name.
-            self._exprs([node.annotation] + ([node.value] if node.value is not None else []))
+            # `x: A = v` assigns, then evaluates A; `x: A` only evaluates A.
             if node.value is not None:
-                self._exprs([node.target])
+                self._exprs([node.value, node.target])
                 self._assign(node.target, self._string(node.value))
+            self._exprs([node.annotation])
         elif isinstance(node, ast.AugAssign):
             self._exprs([node.value, node.target])
             value = None
@@ -362,38 +387,59 @@ class _Finder:
             self._exprs([c for c in ast.iter_child_nodes(node) if isinstance(c, ast.expr)])
 
     def _if(self, node: ast.If) -> None:
-        # An elif chain is read as one list of branches, without recursing per elif.
-        branches: list[Callable[[], None]] = []
+        # An elif chain is read as one list of branches, without recursing per elif. A test runs
+        # only when the ones before it were false, so each body starts from the bindings after
+        # its own test, and a later test cannot change what an earlier body sees.
+        tested = self._snapshot()
+        merged: _State | None = None
         current: ast.If | None = node
         while current is not None:
+            self._restore(tested)
             self._exprs([current.test])
-            body = current.body
-            branches.append(lambda body=body: self._block(body))
+            if any(isinstance(n, ast.NamedExpr) for n in ast.walk(current.test)):
+                tested = self._snapshot()  # only `:=` in a test binds a name
+            self._nested(lambda body=current.body: self._block(body))
+            merged = self._merge(merged)
             orelse = current.orelse
             if len(orelse) == 1 and isinstance(orelse[0], ast.If):
                 current = orelse[0]
             else:
-                branches.append(lambda orelse=orelse: self._block(orelse))
+                self._restore(tested)
+                self._nested(lambda orelse=orelse: self._block(orelse))
+                merged = self._merge(merged)
                 current = None
-        self._branches(branches)
+        if merged is not None:
+            self._restore(merged)
 
     def _try(self, node: ast.Try) -> None:
-        def handler_branch(handler: ast.ExceptHandler) -> Callable[[], None]:
-            def run() -> None:
+        before = self._snapshot()
+        # The body can raise before any statement or after one, so a handler starts from what
+        # every such point agrees on: an import done before the error is still there.
+        raised: _State | None = None
+
+        def body() -> None:
+            nonlocal raised
+            raised = self._merge(raised, keep_known=True)
+            for statement in node.body:
+                self._statement(statement)
+                raised = self._merge(raised, keep_known=True)
+            self._block(node.orelse)
+
+        self._nested(body)
+        merged = self._merge(None)
+        for handler in node.handlers:
+            self._restore(raised if raised is not None else before)
+
+            def run(handler: ast.ExceptHandler = handler) -> None:
                 if handler.type is not None:
                     self._exprs([handler.type])
                 if handler.name:
                     self._bind(handler.name)
                 self._block(handler.body)
 
-            return run
-
-        def success() -> None:
-            self._block(node.body)
-            self._block(node.orelse)
-
-        # The body may stop anywhere, so a handler starts from the bindings before it.
-        self._branches([success, *(handler_branch(h) for h in node.handlers)])
+            self._nested(run)
+            merged = self._merge(merged)
+        self._restore(merged)
         self._block(node.finalbody)
 
     def _match(self, node: ast.Match) -> None:

@@ -4265,6 +4265,10 @@ class TestSuspiciousUrlRule:
             "http://0177.0.0.1/collect",
             "http://127.1/collect",
             "http://0x7f.0.0.1/collect",
+            "http://4294967295/collect",
+            "http://0xffffffff/collect",
+            "http://037777777777/collect",
+            "http://0x0000007f000001/collect",
         ],
     )
     def test_detects_raw_ip_forms(self, url):
@@ -4276,10 +4280,19 @@ class TestSuspiciousUrlRule:
             "https://1.2.3.4.example.com/",
             "https://2130706433.example.com/",
             "http://999.999.999.999/collect",
+            "http://4294967296/collect",
+            "http://0x100000000/collect",
+            "http://040000000000/collect",
+            "http://127.16777216/collect",
+            "http://4294967296.example.com/collect",
         ],
     )
     def test_ignores_non_raw_ip_hosts(self, url):
         assert RULE_SUSPICIOUS_URLS.match(url) == []
+
+    def test_oversized_raw_ip_value_keeps_other_sg012_matches(self):
+        content = f"http://{'9' * 4301}/collect https://pastebin.com/abc123"
+        assert RULE_SUSPICIOUS_URLS.match(content) != []
 
     def test_detects_ngrok(self):
         assert RULE_SUSPICIOUS_URLS.match("https://abc123.ngrok.io/webhook") != []

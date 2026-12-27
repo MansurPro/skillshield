@@ -5686,22 +5686,33 @@ def _is_raw_ip_host(host: str) -> bool:
         return True
     except ValueError:
         pass
+    # WHATWG IPv4 parsing bounds each part before conversion: non-final
+    # parts fit in one byte, and the final part spans the remaining bytes.
+    # Checking digit length first keeps oversized values out of int().
     parts = candidate.split(".")
     if not 1 <= len(parts) <= 4:
         return False
-    values = []
-    for part in parts:
+    for index, part in enumerate(parts):
+        limit = 255 if index < len(parts) - 1 else 256 ** (5 - len(parts)) - 1
         if re.fullmatch("0[xX][0-9a-fA-F]+", part):
-            values.append(int(part, 16))
+            digits = part[2:].lstrip("0") or "0"
+            if len(digits) > len(f"{limit:x}"):
+                return False
+            value = int(digits, 16)
         elif re.fullmatch("0[0-7]+", part):
-            values.append(int(part, 8))
+            digits = part.lstrip("0") or "0"
+            if len(digits) > len(f"{limit:o}"):
+                return False
+            value = int(digits, 8)
         elif re.fullmatch("[0-9]+", part) and not (len(part) > 1 and part.startswith("0")):
-            values.append(int(part, 10))
+            if len(part) > len(str(limit)):
+                return False
+            value = int(part, 10)
         else:
             return False
-    if any(value > 255 for value in values[:-1]):
-        return False
-    return values[-1] < 256 ** (5 - len(values))
+        if value > limit:
+            return False
+    return True
 
 
 def _check_suspicious_urls(text: str) -> list[str]:

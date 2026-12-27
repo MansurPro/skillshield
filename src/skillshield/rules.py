@@ -11993,9 +11993,13 @@ def _agent_memory_offsets(text: str) -> list[int]:
 
 
 def _agent_memory_lines(text: str) -> list[int]:
-    return sorted(
-        {text.count("\n", 0, offset) + 1 for offset in _agent_memory_offsets(text)}
-    )
+    lines, line, previous = [], 1, 0
+    for offset in _agent_memory_offsets(text):
+        line += text.count("\n", previous, offset)
+        previous = offset
+        if not lines or lines[-1] != line:
+            lines.append(line)
+    return lines
 
 
 RULE_AGENT_MEMORY_WRITE = Rule(

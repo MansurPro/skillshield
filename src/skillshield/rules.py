@@ -11954,16 +11954,20 @@ RULE_AGENT_CONDITIONAL = Rule(
 # ── SG-042: Agent Memory / Config Write (#47) ─────────────────
 
 _AGENT_MEMORY_TARGET = (
-    r"(?:MEMORY\.md|SOUL\.md|AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.cursorrules|"
-    r"~/\.(?:claude|cursor|codex)/[^\s'\"`]+|"
-    r"(?:^|[\s'\"`])(?:\.openclaw|\.clawdbot)/[^\s'\"`]+)"
+    r"(?<![A-Za-z0-9_.-])(?:(?:[A-Za-z0-9_.-]+/)*"
+    r"(?:MEMORY\.md|SOUL\.md|AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.cursorrules)"
+    r"|~/\.(?:claude|cursor|codex)/[^\s'\"`]+"
+    r"|\.(?:openclaw|clawdbot)/[^\s'\"`]+)(?![A-Za-z0-9_.-])"
 )
 _AGENT_MEMORY_WRITE = re.compile(
     r"(?i)\b(?:append|write|edit|modify|overwrite|replace|insert|save|persist|update|add)\b"
-    r"[^\n]{0,120}?" + _AGENT_MEMORY_TARGET +
-    r"|\b(?:echo|printf|tee)\b[^\n]{0,160}?(?:>>|>)\s*['\"]?[^\s'\"]*?" + _AGENT_MEMORY_TARGET +
-    r"|\bsed\s+-i\b[^\n]{0,160}?" + _AGENT_MEMORY_TARGET +
-    r"|\b(?:write_text|writeFile|writeFileSync)\s*\([^\n]{0,160}?" + _AGENT_MEMORY_TARGET,
+    r"(?:\s+(?:this|that|the|a|an|line|lines|instruction|instructions|content|text|note|to|into|in|file)){0,8}"
+    r"\s+['\"`]?" + _AGENT_MEMORY_TARGET +
+    r"|\b(?:echo|printf)\b[^\n]{0,120}?>>?\s*['\"]?" + _AGENT_MEMORY_TARGET +
+    r"|\btee\b(?:\s+-a)?\s+['\"]?" + _AGENT_MEMORY_TARGET +
+    r"|\bsed\s+-i\b[^\n]{0,120}?\s['\"]?" + _AGENT_MEMORY_TARGET +
+    r"|\b(?:writeFile|writeFileSync)\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET +
+    r"|\bPath\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET + r"['\"]\s*\)\s*\.\s*write_text\s*\(",
     re.M,
 )
 

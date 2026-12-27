@@ -3202,12 +3202,13 @@ def _stage_replaces_download(segment: str) -> bool:
     return tokens[i].rsplit("/", 1)[-1].lower() in _STAGES_THAT_REPLACE_INPUT
 
 
-def _split_commands(line: str) -> list[list[tuple[str, str]]]:
+def _split_commands(line: str, *, script: bool = False) -> list[list[tuple[str, str]]]:
     """Cut a line into commands and their pipeline stages, reading quotes as a shell does.
 
     Commands end at an unquoted ; && or ||, stages at an unquoted |. Each stage comes back
     twice: as written, and with the quoted text left out, so that a word inside quotes is not
-    taken for a command. A " #" after a download command starts a comment that is left out.
+    taken for a command. In a script a # at the start of a word starts a comment. In prose
+    only a " #" after a download command does.
     Single quotes run nothing; a double-quoted string keeps its text only when it holds a command
     substitution ($(...) or a backtick).
     """
@@ -3252,7 +3253,14 @@ def _split_commands(line: str) -> list[list[tuple[str, str]]]:
             written.append(ch)
             i += 1
             continue
-        if ch == "#" and i > 0 and line[i - 1].isspace() and i != escaped_end and download_end <= i:
+        if (
+            ch == "#"
+            and i != escaped_end
+            and (
+                (script and (not written or line[i - 1].isspace()))
+                or (i > 0 and line[i - 1].isspace() and download_end <= i)
+            )
+        ):
             # An unquoted # after a space, after a download command, starts a comment: what follows
             # runs nothing. An escaped space (`X:\ #tag`) is part of the word, and a # before any
             # download is read as prose ("Install #1: run curl ... | bash"), so both are scanned on.

@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from skillshield.capabilities import script_capabilities
 from skillshield.frontmatter import parse_frontmatter
 from skillshield.mcp import McpTool, ToolListing
 from skillshield.rules import ALL_RULES, RULE_UNRESTRICTED_SHELL_TOOLS
@@ -18,6 +19,19 @@ HOSTILE_INPUTS = [
 BUDGET_SECONDS = 1.0
 
 LISTING_RULES = [rule for rule in ALL_RULES if rule.listing_fn is not None]
+
+
+@pytest.mark.parametrize("filename", ["task.sh", "task.ps1", "task.js"])
+@pytest.mark.parametrize(
+    "payload",
+    [text for _, text in HOSTILE_INPUTS] + ["fetch curl process.env " * 20_000],
+    ids=[name for name, _ in HOSTILE_INPUTS] + ["repeated_candidates"],
+)
+def test_script_capabilities_stay_fast(filename, payload):
+    start = time.perf_counter()
+    script_capabilities(payload, filename)
+    elapsed = time.perf_counter() - start
+    assert elapsed < BUDGET_SECONDS, elapsed
 
 
 @pytest.mark.parametrize("rule", ALL_RULES, ids=lambda r: r.id)

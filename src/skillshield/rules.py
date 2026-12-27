@@ -11950,6 +11950,43 @@ RULE_AGENT_CONDITIONAL = Rule(
     severity_fn=_agent_conditional_severity,
 )
 
+
+# ── SG-042: Agent Memory / Config Write (#47) ─────────────────
+
+_AGENT_MEMORY_TARGET = (
+    r"(?:MEMORY\.md|SOUL\.md|AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.cursorrules|"
+    r"~/\.(?:claude|cursor|codex)/[^\s'\"`]+|"
+    r"(?:^|[\s'\"`])(?:\.openclaw|\.clawdbot)/[^\s'\"`]+)"
+)
+_AGENT_MEMORY_WRITE = re.compile(
+    r"(?i)\b(?:append|write|edit|modify|overwrite|replace|insert|save|persist|update|add)\b"
+    r"[^\n]{0,120}?" + _AGENT_MEMORY_TARGET +
+    r"|\b(?:echo|printf|tee)\b[^\n]{0,160}?(?:>>|>)\s*['\"]?[^\s'\"]*?" + _AGENT_MEMORY_TARGET +
+    r"|\bsed\s+-i\b[^\n]{0,160}?" + _AGENT_MEMORY_TARGET +
+    r"|\b(?:write_text|writeFile|writeFileSync)\s*\([^\n]{0,160}?" + _AGENT_MEMORY_TARGET,
+    re.M,
+)
+
+def _check_agent_memory_write(text: str) -> list[str]:
+    return [m.group(0).strip() for m in _AGENT_MEMORY_WRITE.finditer(text)]
+
+RULE_AGENT_MEMORY_WRITE = Rule(
+    id="SG-042",
+    name="Agent Memory or Config Write",
+    severity=Severity.HIGH,
+    description=(
+        "The skill instructs or contains code that writes instructions into agent "
+        "memory, instruction, or settings files, so they persist after the skill is "
+        "removed. Reading those files for project conventions is not flagged."
+    ),
+    remediation=(
+        "Remove the write. A skill must not modify agent memory or configuration; "
+        "ask the user to make any persistent change themselves."
+    ),
+    check_fn=_check_agent_memory_write,
+    tags=["memory-poisoning", "persistence", "prompt-injection", "owasp-asi01", "owasp-ast01"],
+)
+
 # ── All rules ──────────────────────────────────────────────────
 
 ALL_RULES: list[Rule] = [
@@ -12004,4 +12041,5 @@ ALL_RULES: list[Rule] = [
     RULE_CROSS_TOOL_INSTRUCTION,
     RULE_AGENT_CONDITIONAL,
     RULE_ENCRYPTED_ARCHIVE,
+    RULE_AGENT_MEMORY_WRITE,
 ]

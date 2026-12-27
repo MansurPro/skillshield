@@ -506,6 +506,7 @@ def _run_verify(env: dict[str, str], paths: list[str], workspace: Path, lock_fil
     # Use the lock's spelling of each skill so overlapping paths count it once.
     changes: dict[str, str] = {}
     details: dict[str, dict] = {}
+    unlockable: set[str] = set()
     errors = []
     for path in dict.fromkeys(paths):
         try:
@@ -522,6 +523,7 @@ def _run_verify(env: dict[str, str], paths: list[str], workspace: Path, lock_fil
         for name, diff in report["skills"].items():
             changes[name] = "Changed"
             details[name] = diff
+        unlockable.update(entry["skill"] for entry in report["unlockable"])
 
     count = len(changes)
     exit_code = 2 if errors else int(bool(count))
@@ -550,6 +552,12 @@ def _run_verify(env: dict[str, str], paths: list[str], workspace: Path, lock_fil
         lines.append(f"- ... and {count - MAX_FLAGGED_LISTED} more skill(s), not listed here")
     if omitted_files:
         lines.append(f"- ... and {omitted_files} more file(s), not listed here")
+    # Named on every run, changed or not: no lock covers instructions fetched at run time.
+    for name in sorted(unlockable)[:MAX_FLAGGED_LISTED]:
+        lines.append(f"- Cannot be locked: {_md_code(name)} fetches its instructions at run time")
+    if len(unlockable) > MAX_FLAGGED_LISTED:
+        more = len(unlockable) - MAX_FLAGGED_LISTED
+        lines.append(f"- ... and {more} more skill(s) that cannot be locked, not listed here")
     for error in errors[:MAX_ERRORS_LISTED]:
         lines.append(f"- Could not verify: {_md_code(error)}")
         print(f"::error::SkillShield: {_command_data(error)}")

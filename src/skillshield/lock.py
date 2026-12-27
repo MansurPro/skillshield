@@ -12,12 +12,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from skillshield import __version__
+from skillshield.archives import is_archive
 from skillshield.ci import _is_scanned, highest_level
 from skillshield.frontmatter import declared_tools, parse_frontmatter
 from skillshield.ignore import _FINGERPRINT_RE, IgnoreFile, finding_fingerprint
 from skillshield.mcp import parse_listing
 from skillshield.models import SkillScanResult
-from skillshield.scanner import COMPILED_PYTHON_EXTENSIONS, SkillScanner, _dir_is_skipped
+from skillshield.rules import RULE_RUG_PULL, _remote_instructions_spans
+from skillshield.scanner import (
+    COMPILED_PYTHON_EXTENSIONS,
+    SkillScanner,
+    _dir_is_skipped,
+    _prepare_views,
+    _read_text,
+)
 
 LOCK_VERSION = 1
 SKILL_FILE = "SKILL.md"
@@ -202,6 +210,64 @@ def _scan_files(
     return files, results
 
 
+def _is_runtime_fetch(snippet: str) -> bool:
+    # Read the way the scanner read it, so a fetch spelled with hidden or lookalike
+    # characters is recognised in the snippet that shows it as written.
+    return any(_remote_instructions_spans(view.text) for view in _prepare_views(snippet))
+
+
+def _fetches_in_text(path: Path) -> tuple[list[str], set[int]]:
+    """The fetches written in a file's own text, and the lines where they start.
+
+    Empty for an archive or compiled Python, whose findings are in what was unpacked.
+    """
+    if is_archive(path.name) or path.suffix.lower() in COMPILED_PYTHON_EXTENSIONS:
+        return [], set()
+    try:
+        text = _read_text(path)
+    except (OSError, ValueError):
+        return [], set()
+    snippets: list[str] = []
+    lines: set[int] = set()
+    for view in _prepare_views(text):
+        for start, end in _remote_instructions_spans(view.text):
+            snippets.append(view.text[start:end])
+            lines.add(view.text.count("\n", 0, start) + 1)
+    return snippets, lines
+
+
+def _runtime_fetches(skill: Path, results: dict[str, SkillScanResult]) -> list[dict]:
+    """Where a skill tells the agent to fetch instructions at run time and follow them.
+
+    These are the SG-006 matches for instructions read from a URL (#52), not its other
+    matches, such as a download piped into a shell. What such a skill does depends on a
+    page that is not one of its files, so hashing its files cannot show that it changed.
+    """
+    fetches = []
+    for key, result in sorted(results.items()):
+        for finding in result.findings:
+            if finding.rule_id != RULE_RUG_PULL.id:
+                continue
+            # A finding with many matches shows only the first of them, and its lines
+            # cover its other matches too, so the file's text is read for both. The
+            # snippets still tell of a fetch the text does not show as written: one that
+            # was decoded, or one inside an archive.
+            shown = [s for s in finding.snippets if _is_runtime_fetch(s)]
+            written, lines = _fetches_in_text(skill / key)
+            if not (shown or written):
+                continue
+            if len(shown) == len(finding.snippets) and not is_archive(key):
+                lines |= set(finding.line_numbers)
+            fetches.append(
+                {
+                    "file": key,
+                    "line_numbers": sorted(lines)[:5],
+                    "snippets": (shown or written)[:3],
+                }
+            )
+    return fetches
+
+
 def lock_skill(
     skill: Path,
     scanner: SkillScanner,
@@ -209,11 +275,14 @@ def lock_skill(
     *,
     allow_incomplete_domains: bool = False,
     incomplete: list[str] | None = None,
+    fetches: list[dict] | None = None,
 ) -> dict:
     """Record hashes, risk and finding fingerprints relative to one skill.
 
     The risk level comes from scanning the recorded files, and the files they link to,
-    as scan does. What a scan limit left out is added to incomplete.
+    as scan does. What a scan limit left out is added to incomplete. A skill that
+    fetches its instructions at run time is still recorded, but marked "lockable": false,
+    and the places that fetch are added to fetches.
     """
     from skillshield.scanner import _LISTING_URL_DECODE_WARNING
 
@@ -259,6 +328,11 @@ def lock_skill(
     declared = read_declared(skill)
     if declared is not None:
         entry["declared"] = declared
+    found = _runtime_fetches(skill, results)
+    if found:
+        entry["lockable"] = False
+        if fetches is not None:
+            fetches += found
     return entry
 
 
@@ -287,26 +361,33 @@ def build_lock(
     *,
     allow_incomplete_domains: bool = False,
     incomplete: list[str] | None = None,
+    unlockable: list[dict] | None = None,
 ) -> dict:
     """The lock for the given skills, with paths relative to the lock file.
 
     A path in folders was locked with --folder: it is one unit whether or not it
     holds a SKILL.md, and its entry says so, so verify treats it the same way.
+    Each skill marked "lockable": false is added to unlockable, with the places
+    where it fetches its instructions.
     """
     scanner = SkillScanner()
     exclude = _lock_identity(lock_file)
     entries = {}
     for skill in skills:
         key = _skill_key(skill, lock_file)
+        fetches: list[dict] = []
         entries[key] = lock_skill(
             skill,
             scanner,
             exclude,
             allow_incomplete_domains=allow_incomplete_domains,
             incomplete=incomplete,
+            fetches=fetches,
         )
         if skill in folders:
             entries[key]["folder"] = True
+        if fetches and unlockable is not None:
+            unlockable.append({"skill": key, "fetches": fetches})
     return {
         "lock_version": LOCK_VERSION,
         "skillshield_version": __version__,
@@ -405,6 +486,7 @@ def _is_skill_entry(entry: object) -> bool:
         )
         # type() and not isinstance(), because JSON 1 is not a folder mark.
         and type(entry.get("folder", False)) is bool
+        and type(entry.get("lockable", True)) is bool
         and (
             "domains" not in entry
             or (
@@ -647,8 +729,15 @@ def _new_findings(
     locked: dict,
     ignore: IgnoreFile | None,
     manifest_hashes: dict[Path, str],
+    unlockable: list[dict],
 ) -> list[dict]:
-    """Compare fingerprints within each skill, using the ignore file's own base for acceptance."""
+    """Compare fingerprints within each skill, using the ignore file's own base for acceptance.
+
+    Only added and changed files are scanned, except in a skill the lock marks
+    "lockable": false: that one is read in full, so unlockable says where it fetches
+    now, and leaves it out once it no longer does. Any other skill is added to
+    unlockable when a file scanned now fetches.
+    """
     scanner = SkillScanner()
     exclude = _lock_identity(lock_file)
     findings = []
@@ -663,6 +752,14 @@ def _new_findings(
             previous=previous.get("files", {}),
             manifest_hashes=manifest_hashes,
         )
+        # Before the ignore file is applied: accepting the finding does not make the
+        # skill's instructions any more fixed.
+        fetched_in = results
+        if previous.get("lockable") is False:
+            _, fetched_in = _scan_files(skill, scanner, exclude, manifest_hashes=manifest_hashes)
+        fetches = _runtime_fetches(skill, fetched_in)
+        if fetches:
+            unlockable.append({"skill": key, "fetches": fetches})
         for path, result in sorted(results.items()):
             if ignore is not None:
                 try:
@@ -694,7 +791,8 @@ def verify(
     just the new findings in the skills in rescan mode.
 
     Only locked skills under target are compared, so verifying one skill of a
-    locked folder does not report the others as missing.
+    locked folder does not report the others as missing. For skills, the report also
+    lists the ones that fetch their instructions at run time, under "unlockable".
     """
     locked = read_lock(lock_file)
     if "tools" in locked:
@@ -731,13 +829,24 @@ def verify(
         if not target.exists():
             raise LockError(f"{target} not found")
         raise LockError(f"no skills found in {target}, and {lock_file} has none under it")
+    unlockable: list[dict] = []
     if rescan:
         report = {
-            "new_findings": _new_findings(skills, lock_file, in_target, ignore, manifest_hashes)
+            "new_findings": _new_findings(
+                skills, lock_file, in_target, ignore, manifest_hashes, unlockable
+            )
         }
     else:
-        current = build_lock(skills, lock_file, frozenset(folders), allow_incomplete_domains=True)
+        current = build_lock(
+            skills,
+            lock_file,
+            frozenset(folders),
+            allow_incomplete_domains=True,
+            unlockable=unlockable,
+        )
         report = compare_locks({"skills": in_target}, current)
+    # Listed in every report, changed or not, so a skill no lock can cover is not forgotten.
+    report["unlockable"] = unlockable
     report["skillshield_version"] = {
         "current": __version__,
         "locked": locked.get("skillshield_version"),

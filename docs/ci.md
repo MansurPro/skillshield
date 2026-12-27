@@ -50,7 +50,7 @@ With the default `fail-on: high`, the step fails when any file is HIGH or CRITIC
 | `accepted` | The number of findings accepted in the ignore file. |
 | `sarif-file` | The path of the SARIF report. |
 
-In `verify` mode the step checks the same paths as `skillshield verify`. Any change fails the step, even a risk level change with no file changes. The summary lists up to 50 skills and 50 files in total. Overlapping paths count each skill once. A missing or invalid lock or a path that cannot be verified fails the step without setting the change outputs. Scan thresholds, ignore files, scan outputs and SARIF apply only to `scan`.
+In `verify` mode the step checks the same paths as `skillshield verify`. Any change fails the step, even a risk level change with no file changes. The summary lists up to 50 skills and 50 files in total. Overlapping paths count each skill once. Skills that fetch their instructions at run time, which no lock can cover, are named in the summary on every run without failing the step. A missing or invalid lock or a path that cannot be verified fails the step without setting the change outputs. Scan thresholds, ignore files, scan outputs and SARIF apply only to `scan`.
 
 In scan mode the step exits with an error, whatever `fail-on` is set to, when a path does not exist or a file cannot be read. The action runs on Linux, macOS and Windows runners, and needs Python 3.10 or later, which GitHub-hosted runners already have.
 

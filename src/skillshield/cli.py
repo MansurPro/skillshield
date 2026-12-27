@@ -723,7 +723,10 @@ def cmd_lock(args) -> int:
         except LockError:
             previous = None
         incomplete: list[str] = []
-        new_lock = build_lock(skills, lock_file, folders, incomplete=incomplete)
+        unlockable: list[dict] = []
+        new_lock = build_lock(
+            skills, lock_file, folders, incomplete=incomplete, unlockable=unlockable
+        )
         domain_changes = diff_lock_domains(previous, new_lock)
         write_lock(new_lock, lock_file)
     except (LockError, OSError) as exc:
@@ -746,12 +749,43 @@ def cmd_lock(args) -> int:
         if diff["removed"]:
             removed = ", ".join(shown(d) for d in diff["removed"])
             print(f"  {safe_skill}: domains removed: {removed}")
-    return 0
+    for entry in unlockable:
+        # The files are hashed as usual, but the instructions the skill follows are not in them.
+        print(
+            f"  Warning (cannot be locked): {_shown(entry['skill'])} fetches its instructions "
+            f"at run time, so they can change with no file changing: {_fetch_places(entry)}"
+        )
+    # With --strict the lock is still written, and the exit code says it has a gap.
+    return 1 if getattr(args, "strict", False) and unlockable else 0
 
 
 def _shown(name: str) -> str:
     # A file name can hold a newline or a terminal escape, which would forge or hide lines.
     return name if name.isprintable() else repr(name)
+
+
+def _fetch_places(entry: dict) -> str:
+    """The files and lines where an unlockable skill fetches its instructions."""
+    places = []
+    for fetch in entry["fetches"]:
+        place = _shown(fetch["file"])
+        if fetch["line_numbers"]:
+            place += ":" + ",".join(map(str, fetch["line_numbers"]))
+        places.append(place)
+    return ", ".join(places)
+
+
+def _print_unlockable(report: dict) -> None:
+    """The skills no lock can cover, named in every report, changed or not."""
+    unlockable = report.get("unlockable") or []
+    if not unlockable:
+        return
+    print(
+        f"\nCannot be locked: {len(unlockable)} skill(s) fetch instructions at run time, "
+        "so they can change with no file changing"
+    )
+    for entry in unlockable:
+        print(f"  {_shown(entry['skill'])}  ({_fetch_places(entry)})")
 
 
 def _print_declared(declared: dict) -> None:
@@ -848,8 +882,10 @@ def cmd_verify(args) -> int:
         print(json.dumps(report, indent=2, sort_keys=True))
     elif args.rescan:
         _print_new_findings(report["new_findings"])
+        _print_unlockable(report)
     else:
         _print_verify(report, args.lock)
+        _print_unlockable(report)
     if args.rescan:
         threshold = FAIL_ON[args.fail_on or "high"]
         if threshold is None:
@@ -1026,7 +1062,9 @@ Examples:
             "has one itself, TARGET is the skill. With --folder, TARGET is locked as one "
             "unit whether or not it holds a SKILL.md, such as an agent folder with only "
             "CLAUDE.md or AGENTS.md. For a saved MCP listing, record each tool name, "
-            "description and input schema by fingerprint."
+            "description and input schema by fingerprint. A skill that fetches its "
+            'instructions at run time is recorded with "lockable": false and a warning, '
+            "because they can change with no file changing."
         ),
     )
     p_lock.add_argument(
@@ -1043,6 +1081,14 @@ Examples:
         action="store_true",
         help="Lock TARGET as one unit, even without a SKILL.md",
     )
+    p_lock.add_argument(
+        "--strict",
+        action="store_true",
+        help=(
+            "Exit 1 if a skill fetches its instructions at run time, "
+            "and so cannot be locked (the lock file is still written)"
+        ),
+    )
     p_lock.set_defaults(func=cmd_lock)
 
     # verify
@@ -1053,7 +1099,8 @@ Examples:
             "Compare the skills or saved MCP tool listing at TARGET with the lock file. "
             "Exits 0 when nothing changed, 1 when something did, and 2 when it cannot "
             "verify: the lock file is missing, unreadable or unsupported, or the target "
-            "or a skill cannot be read."
+            "or a skill cannot be read. Skills that fetch their instructions at run time "
+            "are listed every time, as no lock can cover them."
         ),
     )
     p_verify.add_argument(

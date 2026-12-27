@@ -40,8 +40,22 @@ def test_script_capabilities_stay_fast(filename, payload):
         ("script.js", "fetch(" * 10_000 + "url" + ")" * 10_000),
         ("script.ps1", "Write-Host ok <# ; curl $url #> " * 10_000),
         ("script.sh", "cat <<END >notes\n" + "$(echo ok; printenv LANG)" * 5_000 + "\nEND"),
+        ("script.sh", "cat" + " <<'END'" * 5_000 + "\n" + "note\nEND\n" * 5_000),
+        ("script.ps1", 'Write-Host "open\n<# text"\n' * 5_000),
+        ("script.ts", "class C { fetch(x: T): Promise<T> { return x } }\n" * 3_000),
+        ("script.js", "if (" + "f(" * 10_000 + "ok" + ")" * 10_000 + ") /`/.test(s);\nfetch(url)"),
+        ("script.js", "if (ok) /[text " * 5_000),
     ],
-    ids=["nested_calls", "inline_comments", "expandable_text"],
+    ids=[
+        "nested_calls",
+        "inline_comments",
+        "expandable_text",
+        "many_documents",
+        "multiline_strings",
+        "typed_methods",
+        "nested_condition",
+        "unclosed_regex_classes",
+    ],
 )
 def test_script_capability_delimiters_stay_fast(filename, payload):
     start = time.perf_counter()

@@ -4,13 +4,15 @@ These are patterns for common commands and calls, not interpreters. They don't r
 variables, aliases or dynamically constructed paths. Shell commands are read one physical
 line at a time, including one level of command substitution. An ordinary quote opened on a
 previous line does not hide command-like text on the next line. Here-documents, PowerShell
-here-strings and block comments have their own delimiters that do carry across lines.
+here-strings and block comments carry across lines. PowerShell also tracks ordinary quotes
+across lines specifically to keep comment markers inside strings from hiding later code.
 """
 
 from __future__ import annotations
 
 import posixpath
 import re
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import pairwise
@@ -227,41 +229,40 @@ def _shell_stage(stage: str, powershell: bool) -> Iterator[tuple[str, str]]:
             yield name, evidence
 
 
-def _powershell_code(line: str, in_comment: bool) -> tuple[str, bool]:
-    """Replace block comments by whitespace before splitting at semicolons and pipes."""
-    if not in_comment and "<#" not in line:
-        return line, False
+def _powershell_code(line: str, state: str = "") -> tuple[str, str]:
+    """Remove block comments, remembering an open <#, single quote or double quote."""
+    if state != "<#" and "<#" not in line and "'" not in line and '"' not in line:
+        return line, state
     pieces = []
     start = i = 0
-    quote = ""
     while i < len(line):
-        if in_comment:
+        if state == "<#":
             end = line.find("#>", i)
             if end < 0:
-                return "".join(pieces), True
+                return "".join(pieces), state
             start = i = end + 2
-            in_comment = False
+            state = ""
             continue
         ch = line[i]
-        if ch == "`" and quote != "'":
+        if ch == "`" and state != "'":
             i += 2
             continue
-        if quote:
-            if ch == quote:
-                quote = ""
+        if state:
+            if ch == state:
+                state = ""
         elif ch in "'\"":
-            quote = ch
+            state = ch
         elif ch == "#":  # The rest of this line cannot open a block comment.
             break
         elif line.startswith("<#", i):
             pieces.extend((line[start:i], " "))
-            in_comment = True
+            state = "<#"
             i += 2
             continue
         i += 1
-    if not in_comment:
+    if state != "<#":
         pieces.append(line[start:])
-    return "".join(pieces), in_comment
+    return "".join(pieces), state
 
 
 @dataclass(frozen=True)
@@ -271,11 +272,11 @@ class _HereDoc:
     strip_tabs: bool = False
 
 
-def _here_doc(stage: str, powershell: bool) -> _HereDoc | None:
+def _here_docs(stage: str, powershell: bool) -> Iterator[_HereDoc]:
     if powershell:
         stage = stage.rstrip()
         if stage.endswith(("@'", '@"')):
-            return _HereDoc(stage[-1] + "@", stage[-1] == '"')
+            yield _HereDoc(stage[-1] + "@", stage[-1] == '"')
     elif "<<" in stage:
         # Split only at real redirects. A shift in $((a<<b)) and quoted << text
         # are operands, while <<'END' >out has two independent redirects.
@@ -284,8 +285,7 @@ def _here_doc(stage: str, powershell: bool) -> _HereDoc | None:
             command = command[1:]
         for piece in _split_redirections(command):
             if doc := _HEREDOC.match(piece):
-                return _HereDoc(doc[4], not (doc[2] or doc[3]), bool(doc[1]))
-    return None
+                yield _HereDoc(doc[4], not (doc[2] or doc[3]), bool(doc[1]))
 
 
 def _script_stages(text: str, powershell: bool) -> Iterator[str]:
@@ -299,31 +299,36 @@ def _inner_stages(text: str, powershell: bool, *, here_doc: bool = False) -> Ite
         if not powershell and body.startswith("(") and body.endswith(")"):
             continue  # $((...)) is arithmetic.
         if powershell:
-            body, _ = _powershell_code(body, False)
+            body, _ = _powershell_code(body)
         yield from _script_stages(body, powershell)
 
 
 def _shell_parts(source: str, powershell: bool) -> Iterator[tuple[int, str, str]]:
     """Yield the physical source line and each stage, descending one level only."""
-    block_comment = False
-    doc = None
-    for number, line in enumerate(source.lstrip("\ufeff").splitlines(), 1):
-        if doc:
+    ps_state = ""
+    # Multiple redirects, even on different stages, consume bodies left to right.
+    documents: deque[_HereDoc] = deque()
+    source = source.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    for number, line in enumerate(source.split("\n"), 1):
+        if documents:
+            doc = documents[0]
             if (line.lstrip("\t") if doc.strip_tabs else line) == doc.end:
-                doc = None
+                documents.popleft()
             elif doc.expand:
                 for part in _inner_stages(line, powershell, here_doc=True):
                     yield number, line, part
             continue
         code = line
         if powershell:
-            code, block_comment = _powershell_code(line, block_comment)
+            code, ps_state = _powershell_code(line, ps_state)
         elif not _SHELL_HINT.search(line):
             continue
         if not code.strip() or code.lstrip().startswith("#"):
             continue
         for stage in _script_stages(code, powershell):
-            doc = _here_doc(stage, powershell) or doc
+            documents.extend(_here_docs(stage, powershell))
+            if powershell and documents:
+                ps_state = ""  # The here-string owns its opening quote.
             yield number, line, stage
             if "$(" in stage or ("`" in stage and not powershell):
                 for part in _inner_stages(stage, powershell):
@@ -357,7 +362,9 @@ _JS_TOKEN = re.compile(
     r""""(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?|\S""",
     re.DOTALL,
 )
-_JS_REGEX = re.compile(r"/(?:\\.|[^/\\\n])+/[a-z]*")
+# A slash inside [...] is data. Allow [[] for a literal bracket, but stop at
+# another unescaped [ so repeated incomplete classes don't rescan the line.
+_JS_REGEX = re.compile(r"/(?:\\.|[^/\\\n\[]|\[\[?(?:\\.|[^\[\]\\\n])*\])+/[a-z]*")
 _TEMPLATE_END = re.compile(r"\\.|`|\$\{", re.DOTALL)
 _JS_READ = {"readFile", "readFileSync", "createReadStream"}
 _JS_WRITE = {"writeFile", "writeFileSync", "appendFile", "appendFileSync", "createWriteStream"}
@@ -365,7 +372,9 @@ _JS_WRITE = {"writeFile", "writeFileSync", "appendFile", "appendFileSync", "crea
 
 def _js_tokens(source: str) -> Iterator[tuple[str, int]]:
     pos = 0
-    previous = ""
+    before = previous = ""
+    conditions: list[bool] = []
+    after_condition = False
     # Braces inside a template expression belong to JS until its matching }.
     expressions: list[int] = []
     while match := _JS_TOKEN.search(source, pos):
@@ -388,12 +397,21 @@ def _js_tokens(source: str) -> Iterator[tuple[str, int]]:
                 return
         elif expressions and token in {"{", "}"}:
             expressions[-1] += 1 if token == "{" else -1
-        if token == "/" and previous in {"", "=", "(", ",", ":", "return", "=>"}:
+        if token == "/" and (
+            after_condition or previous in {"", "=", "(", ",", ":", "return", "=>"}
+        ):
             literal = _JS_REGEX.match(source, match.start())
             if literal:
                 pos = literal.end()
                 token = "/regex/"
-        previous = "." if token == "?." else token
+        # A statement can start with a regex after if (...) or while (...).
+        # After an ordinary call, even obj.if(...), the slash means division.
+        after_condition = False
+        if token == "(":
+            conditions.append(previous in {"if", "while", "for", "with"} and before != ".")
+        elif token == ")" and conditions:
+            after_condition = conditions.pop()
+        before, previous = previous, "." if token == "?." else token
         yield previous, match.start()
 
 
@@ -403,33 +421,60 @@ def _js_literal(token: str) -> str:
     return ""
 
 
+_OBJECT_PREFIXES = {"=", "(", "[", ",", "?", "return", "default", "&", "|"}
+_MEMBER_PREFIXES = {
+    "{",
+    "}",
+    ",",
+    ";",
+    "*",
+    "async",
+    "static",
+    "public",
+    "private",
+    "protected",
+    "override",
+}
+
+
 def _fetch_methods(source: str) -> set[int]:
-    """Mark fetch(...) followed by a body, pairing nested parentheses in one pass."""
+    """Pair parameter lists inside class and object bodies, excluding statement blocks."""
     methods: set[int] = set()
     if "fetch" not in source:
         return methods
     pending: dict[int, int] = {}
+    # For each open brace, remember the depth at which it admits methods.
+    # None marks a statement block, including the body of a method itself.
+    members: list[int | None] = []
+    class_head = None
+    type_depth = 0
     depth = 0
     previous = ""
     for (word, at), (following, _) in pairwise(_js_tokens(source)):
-        # A call can itself precede an independent block on the next line.
-        if (
+        if word in {"class", "interface"} and previous != "." and following not in {":", "("}:
+            class_head = depth
+            type_depth = 0
+        elif word == "<" and class_head == depth:
+            type_depth += 1
+        elif word == ">" and class_head == depth and type_depth:
+            type_depth -= 1
+        elif word == "{":
+            # A type constraint can have its own braces before a class body.
+            class_body = class_head == depth and not type_depth
+            member_body = class_body or previous in _OBJECT_PREFIXES
+            if previous == ":" and members and members[-1] == depth:
+                member_body = True  # Nested property, not a label or a switch case.
+            members.append(depth if member_body else None)
+            if class_body:
+                class_head = None
+        elif word == "}" and members:
+            members.pop()
+        elif (
             word == "fetch"
             and following == "("
-            and previous
-            in {
-                "{",
-                "}",
-                ",",
-                ";",
-                "*",
-                "async",
-                "static",
-                "public",
-                "private",
-                "protected",
-                "override",
-            }
+            and members
+            and members[-1] == depth
+            and previous in _MEMBER_PREFIXES
         ):
             pending[depth] = at
         elif word == "(":
@@ -437,7 +482,9 @@ def _fetch_methods(source: str) -> set[int]:
         elif word == ")" and depth:
             depth -= 1
             candidate = pending.pop(depth, None)
-            if candidate is not None and following == "{":
+            # A TypeScript return annotation starts with a colon. Its type can
+            # contain braces, so don't hunt forward for the next opening brace.
+            if candidate is not None and following in {"{", ":"}:
                 methods.add(candidate)
         previous = word
     return methods

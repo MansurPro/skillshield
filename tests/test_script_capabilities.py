@@ -105,6 +105,7 @@ def test_powershell_near_misses(source):
         "// fetch(url)\n/* process.env\neval(expr) */",
         """console.log("fetch(url)", 'process.env', `eval(expr)`)""",
         "const re = /fetch[(]process.env/;",
+        "const re = /[[]process.env/;",
         "const re = () => /process.env/;",
         r"const label = `example: \${process.env}`;",
         "const name = 'child_process'",
@@ -280,4 +281,93 @@ def test_fetch_method_parameters_and_real_calls():
 
 def test_fetch_call_before_a_separate_block():
     source = "const response = await fetch(url, options)\n{ const key = 1 }"
+    assert javascript_capabilities(source) == [Capability("network", 1, source.splitlines()[0])]
+
+
+@pytest.mark.parametrize("filename", ["example.sh", "example.ps1"])
+@pytest.mark.parametrize("ending", ["\n", "\r\n", "\r"])
+def test_source_lines_preserve_embedded_controls(filename, ending):
+    first = "echo 'a\vb\fc\x85d\u2028e'"
+    assert script_capabilities(first + ending + "curl $url", filename) == [
+        Capability("network", 2, "curl $url")
+    ]
+
+
+def test_control_inside_a_quoted_word_does_not_start_a_command():
+    assert shell_capabilities("echo 'note\vcurl example.invalid'") == []
+    hits = shell_capabilities("echo 'x\fy'; printenv LANG")
+    assert hits == [Capability("environment", 1, r"echo 'x\x0cy'; printenv LANG")]
+
+
+@pytest.mark.parametrize("join", [" ", " | cat ", "; cat "])
+def test_pending_documents_keep_their_own_expansion_flags(join):
+    source = (
+        "cat <<'ONE'" + join + "<<-TWO\n"
+        "$(printenv LANG)\nONE\n"
+        "curl $url\n$(printenv LANG)\n\tTWO\n"
+        "curl $url"
+    )
+    assert shell_capabilities(source) == [
+        Capability("environment", 5, "$(printenv LANG)"),
+        Capability("network", 7, "curl $url"),
+    ]
+
+
+def test_second_literal_document_is_not_code():
+    source = "cat <<'A' <<'B'\nfirst\nA\ncurl $url\nB\nprintenv LANG"
+    assert shell_capabilities(source) == [Capability("environment", 6, "printenv LANG")]
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+@pytest.mark.parametrize("tail", ["", "\n#>"])
+def test_powershell_multiline_string_cannot_start_a_block_comment(quote, tail):
+    source = f"Write-Host {quote}first\n<# text{quote}\nInvoke-WebRequest $url{tail}"
+    assert script_capabilities(source, "example.ps1") == [
+        Capability("network", 3, "Invoke-WebRequest $url")
+    ]
+
+
+def test_powershell_comment_after_a_here_string_still_starts():
+    source = '$s = @"\n<# text\n"@\n<# comment\nInvoke-WebRequest $url\n#>\nWrite-Host $env:LANG'
+    assert shell_capabilities(source, powershell=True) == [
+        Capability("environment", 7, "Write-Host $env:LANG")
+    ]
+
+
+@pytest.mark.parametrize(
+    "start", ["{", "function run() {", "const run = () => {", "if (ready) {", "label: {"]
+)
+def test_fetch_at_the_start_of_a_statement_block(start):
+    source = start + "\n  fetch(url, opts)\n  { const key = 1 }\n}"
+    assert javascript_capabilities(source) == [Capability("network", 2, "fetch(url, opts)")]
+
+
+@pytest.mark.parametrize("annotation", ["", ": Promise<Response>", ": {a: number}"])
+@pytest.mark.parametrize(
+    "owner", ["class C", "class C<T extends { id: string }>", "const client ="]
+)
+def test_typed_method_keeps_real_calls_inside_its_body(owner, annotation):
+    source = f"{owner} {{ async fetch(req: Request){annotation}\n{{\nreturn fetch(req)\n}} }}"
+    assert script_capabilities(source, "example.ts") == [
+        Capability("network", 3, "return fetch(req)")
+    ]
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["if (ok) /`/", "while (ok) /process.env/", "if (ready(x)) /* note */ /[`]/", "if (ok) /[/`]/"],
+)
+def test_regex_after_a_condition_is_not_a_template_or_code(prefix):
+    source = prefix + ".test(text);\nfetch(url)"
+    assert javascript_capabilities(source) == [Capability("network", 2, "fetch(url)")]
+
+
+@pytest.mark.parametrize("expression", ["count()", "object.if(ok)", "(count + 1)"])
+def test_division_after_an_expression_still_reads_its_operand(expression):
+    source = expression + " / process.env.COUNT / 2"
+    assert javascript_capabilities(source) == [Capability("environment", 1, source)]
+
+
+def test_switch_block_and_nested_object_use_different_colon_contexts():
+    source = "switch (n) { case 0: { fetch(url)\n{ const k = 1 } } }\nconst mock = { api: { fetch(url) {} } }"
     assert javascript_capabilities(source) == [Capability("network", 1, source.splitlines()[0])]

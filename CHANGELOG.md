@@ -6,6 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
+- SG-002 scans large files faster and uses less memory by checking destinations only in sentences that mention sending secrets (#144, by @xhml-tangf).
 - Python 3.15 is tested in CI and listed as supported, and the Docker image now runs on Python 3.15 (#370).
 
 ### Added

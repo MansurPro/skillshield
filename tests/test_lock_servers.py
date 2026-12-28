@@ -174,7 +174,13 @@ def test_packages_a_runner_downloads(cli, tmp_path, command, args, packages):
         ("pnpm", ["dlx", "-y", "--api-key", "sk-test-000000", "example-mail"]),
         ("uvx", ["--token", "sk-test-000000", "example-mail"]),
         ("npx", ["--registry", "--api-key", "sk-test-000000", "example-mail"]),
+        ("npx", ["--api-key", "-y", "sk-test-000000", "example-mail"]),
+        ("npx", ["--api-key", "-p", "sk-test-000000", "example-mail"]),
+        ("npx", ["--api-key", "--registry", "x", "sk-test-000000", "example-mail"]),
+        ("npx", ["--api-key=", "sk-test-000000", "example-mail"]),
+        ("npx", ["-p", "--api-key", "-p", "sk-test-000000", "example-mail"]),
         ("npx --api-key sk-test-000000 example-mail", []),
+        ("npx --api-key=one\\ sk-test-000000 example-mail", []),
         ('npx --api-key="one sk-test-000000" example-mail', []),
     ],
 )

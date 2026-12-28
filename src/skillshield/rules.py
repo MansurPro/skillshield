@@ -6081,7 +6081,7 @@ def _command_name(word: str) -> str:
 
 def _read_runner(words: list[str]) -> tuple[list[str], str, bool, bool] | None:
     """What a package runner command downloads, its ecosystem, whether it runs unasked, and
-    whether the package could instead be the value of an option not known here.
+    whether an option not known here comes first, so the package could be that option's value.
     """
     words = [word.translate(_QUOTES) for word in words]
     i = _command_index(words)
@@ -6106,7 +6106,6 @@ def _read_runner(words: list[str]) -> tuple[list[str], str, bool, bool] | None:
                 positional = word
                 break
             name, eq, value = word.partition("=")
-            unknown_option = False
             if name in ("-y", "--yes"):
                 said_yes = True
             elif name in package_options:
@@ -6117,21 +6116,21 @@ def _read_runner(words: list[str]) -> tuple[list[str], str, bool, bool] | None:
                     j += 1
             elif name in _RUNNER_VALUE_OPTIONS[ecosystem] and not eq:
                 j += 1
-                unknown_option = j < len(words) and words[j].startswith("-")
+                unknown_option |= j < len(words) and words[j].startswith("-")
             else:
-                unknown_option = not eq
+                unknown_option |= not value
             j += 1
-        unsure = not packages and unknown_option
+        unknown_option |= any(spec.startswith("-") for spec in packages)
         if not packages and positional:
             packages = [positional]
-        return packages, ecosystem, said_yes or not needs_yes, unsure
+        return packages, ecosystem, said_yes or not needs_yes, unknown_option
     return None
 
 
 def runner_packages(words: list[str]) -> list[str]:
     """The packages a runner command such as npx or uvx downloads, as written.
 
-    Empty when the word could be the value of an unknown option, since that can be a secret.
+    Empty after an unknown option, since a secret given to it could be read as the package.
     """
     runner = _read_runner(words)
     return runner[0] if runner and not runner[3] else []

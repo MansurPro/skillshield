@@ -90,7 +90,7 @@ For each server the lock stores:
 - SHA-256 fingerprints of its command, arguments, URL and other settings;
 - the names of its environment variables and headers, never their values;
 - the package name and version that `npx`, `pnpm dlx`, `bunx`, `uvx` or `pipx run` downloads,
-  unless it could be the value of an option SkillShield does not know;
+  unless an option SkillShield does not know comes before it;
 - the host in its URL.
 
 A new server, or a changed command, argument or URL, is HIGH. A removed server, or a change

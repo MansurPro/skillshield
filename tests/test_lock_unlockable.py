@@ -220,6 +220,23 @@ def test_a_refused_copy_is_not_named_when_nothing_else_matched(workdir, monkeypa
     assert out.rstrip().endswith("SKILL.md:2")
 
 
+def test_a_fetch_seen_in_two_views_of_the_text_is_listed_once(workdir, monkeypatch, capsys):
+    # "%20" makes the scanner read the text decoded as well, and both readings hold line 1.
+    _skill(
+        workdir / "s",
+        {"SKILL.md": PIPE_TO_SHELL.replace("install", "a%20b") + FETCH + FETCHES[1] + FETCHES[2]},
+    )
+    _run_cli(monkeypatch, capsys, "lock", "s")
+
+    _, out = _run_cli(monkeypatch, capsys, "verify", "s", "--format", "json")
+
+    from skillshield import lock
+
+    found = lock._spans_in_text((workdir / "s" / "SKILL.md").read_text())
+    assert [line for _, line in found] == [2, 3, 4]
+    assert json.loads(out)["unlockable"][0]["fetches"][0]["line_numbers"] == [2, 3, 4]
+
+
 def test_many_fetches_in_one_file_are_located_quickly(workdir, monkeypatch, capsys):
     import time
 
@@ -593,7 +610,7 @@ def _action_env(tmp_path):
         "GITHUB_OUTPUT": str(tmp_path / "output.txt"),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
         "SKILLSHIELD_MODE": "verify",
-        "SKILLSHIELD_PATH": "skills",
+        "SKILLSHIELD_PATHS": "skills",
     }
 
 

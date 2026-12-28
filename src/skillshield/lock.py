@@ -223,6 +223,8 @@ def _is_runtime_fetch(snippet: str) -> bool:
 def _spans_in_text(text: str) -> list[tuple[str, int]]:
     """Each fetch in a text, as the scanner reads it, with the line where it starts."""
     found = []
+    # Two views of one text can both show the same fetch, which is still one fetch.
+    seen: set[tuple[str, int]] = set()
     for view in _prepare_views(text):
         spans = _remote_instructions_spans(view.text)
         if not spans:
@@ -230,7 +232,10 @@ def _spans_in_text(text: str) -> list[tuple[str, int]]:
         # Found once, so a text with many fetches is not counted through for each.
         newlines = [m.start() for m in re.finditer("\n", view.text)]
         for start, end in spans:
-            found.append((view.text[start:end], bisect_left(newlines, start) + 1))
+            entry = (view.text[start:end], bisect_left(newlines, start) + 1)
+            if entry not in seen:
+                seen.add(entry)
+                found.append(entry)
     return found
 
 

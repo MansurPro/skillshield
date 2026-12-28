@@ -39,14 +39,6 @@ class ServerConfig:
     host: str | None
 
 
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    # Clients differ on which of two equal keys they use, so neither can be trusted.
-    data = dict(pairs)
-    if len(data) != len(pairs):
-        raise ConfigError("a key is repeated in one object")
-    return data
-
-
 def _names(name: str, entry: dict, field: str) -> list[str]:
     values = entry.get(field)
     if values is None:
@@ -83,19 +75,28 @@ def _host(url: object) -> str | None:
 def parse_config(text: str) -> dict[str, ServerConfig] | None:
     """The servers in an MCP client config by name, or None when the text is not one."""
     text = text[1:] if text.startswith("\ufeff") else text
-    if not any(f'"{key}"' in text for key in SERVER_KEYS):
-        return None
+    repeated = False
+
+    def read_object(pairs: list[tuple[str, object]]) -> dict:
+        nonlocal repeated
+        data = dict(pairs)
+        repeated = repeated or len(data) != len(pairs)
+        return data
+
     try:
-        data = json.loads(text, object_pairs_hook=_unique_keys)
+        data = json.loads(text, object_pairs_hook=read_object)
     except json.JSONDecodeError as exc:
-        if '"tools"' in text:
+        if '"tools"' in text or not any(f'"{key}"' in text for key in SERVER_KEYS):
             return None
         raise ConfigError(f"invalid JSON: line {exc.lineno}: {exc.msg}") from None
-    if not isinstance(data, dict) or "tools" in data:
+    if not isinstance(data, dict):
         return None
     groups = {key: data[key] for key in SERVER_KEYS if isinstance(data.get(key), dict)}
     if not groups:
         return None
+    if repeated:
+        # Clients differ on which of two equal keys they use, so neither can be trusted.
+        raise ConfigError("a key is repeated in one object")
     servers: dict[str, ServerConfig] = {}
     for group, entries in groups.items():
         for name, entry in entries.items():

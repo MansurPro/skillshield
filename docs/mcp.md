@@ -104,7 +104,7 @@ Changed since mcp.lock: 1 MCP server(s)
 A new value for an environment variable or header is not reported. Keep secrets there: a
 short or guessable secret written into the arguments or URL could be found by trying values
 against its fingerprint. A package with no exact version can change without any change to
-the config, which [SG-022](rules.md) reports.
+the config. [SG-022](rules.md) reports one that runs without asking, such as `npx -y`.
 
 ## Several servers scanned together
 

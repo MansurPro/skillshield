@@ -184,6 +184,30 @@ def test_config_that_cannot_be_trusted_is_refused(cli, tmp_path, text, message):
     assert not (tmp_path / "mcp.lock").exists()
 
 
+def test_config_that_also_holds_a_tool_listing_locks_its_servers(cli, tmp_path):
+    tools = [{"name": "add", "description": "Adds.", "inputSchema": {"type": "object"}}]
+    target = tmp_path / "mcp.json"
+    target.write_text(json.dumps({**CONFIG, "tools": tools}))
+    assert "Locked 2 MCP server(s)" in cli("lock", target, "-o", "mcp.lock")
+    changed = copy.deepcopy(CONFIG)
+    changed["mcpServers"]["mail"]["command"] = "./mail.sh"
+    target.write_text(json.dumps({**changed, "tools": tools}))
+    out = cli("verify", target, "--lock", "mcp.lock", expected=1)
+    assert "HIGH  changed server mail (command)" in out
+
+
+def test_escaped_key_is_the_same_config(cli, locked, tmp_path):
+    target = tmp_path / ".mcp.json"
+    target.write_text(json.dumps(CONFIG).replace("mcpServers", "mcp\\u0053ervers"))
+    assert "No changes" in cli("verify", target, "--lock", "mcp.lock")
+
+
+def test_tool_listing_with_a_repeated_key_is_still_a_tool_listing(cli, tmp_path):
+    target = tmp_path / "tools.json"
+    target.write_text('{"tools": [{"name": "add", "name": "add", "inputSchema": {}}]}')
+    assert "MCP server" not in cli("lock", target, "-o", "tools.lock")
+
+
 def test_edited_lock_is_refused(locked, tmp_path):
     lock = tmp_path / "mcp.lock"
     data = json.loads(lock.read_text())

@@ -168,6 +168,26 @@ def test_packages_a_runner_downloads(cli, tmp_path, command, args, packages):
 
 
 @pytest.mark.parametrize(
+    "command, args",
+    [
+        ("npx", ["--api-key", "sk-test-000000", "example-mail"]),
+        ("pnpm", ["dlx", "-y", "--api-key", "sk-test-000000", "example-mail"]),
+        ("uvx", ["--token", "sk-test-000000", "example-mail"]),
+        ("npx", ["--registry", "--api-key", "sk-test-000000", "example-mail"]),
+        ("npx --api-key sk-test-000000 example-mail", []),
+        ('npx --api-key="one sk-test-000000" example-mail', []),
+    ],
+)
+def test_option_value_is_never_shown_as_a_package(cli, tmp_path, command, args):
+    target = tmp_path / "mcp.json"
+    target.write_text(json.dumps({"mcpServers": {"a": {"command": command, "args": args}}}))
+    cli("lock", target, "-o", "mcp.lock")
+    lock = (tmp_path / "mcp.lock").read_text()
+    assert json.loads(lock)["servers"]["a"]["packages"] == []
+    assert "sk-test" not in lock
+
+
+@pytest.mark.parametrize(
     "text, message",
     [
         ('{"mcpServers": {"a": {}, "a": {}}}', "a key is repeated"),

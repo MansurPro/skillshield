@@ -54,6 +54,8 @@ def _packages(command: object, args: object) -> list[str]:
     if not all(isinstance(word, str) for word in words):
         return []
     if len(words) == 1:
+        if '"' in words[0] or "'" in words[0]:
+            return []  # A quoted value can hold spaces, and part of it would look like a package.
         words = words[0].split()
     shown = []
     for spec in runner_packages(words):

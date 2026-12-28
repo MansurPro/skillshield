@@ -86,7 +86,7 @@ def parse_config(text: str) -> dict[str, ServerConfig] | None:
     try:
         data = json.loads(text, object_pairs_hook=read_object)
     except json.JSONDecodeError as exc:
-        if '"tools"' in text or not any(f'"{key}"' in text for key in SERVER_KEYS):
+        if not any(f'"{key}"' in text for key in SERVER_KEYS):
             return None
         raise ConfigError(f"invalid JSON: line {exc.lineno}: {exc.msg}") from None
     if not isinstance(data, dict):

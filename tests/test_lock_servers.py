@@ -212,6 +212,20 @@ def test_unreadable_servers_are_not_hidden_by_a_tool_listing(cli, tmp_path, serv
     assert not (tmp_path / "mcp.lock").exists()
 
 
+def test_broken_config_with_a_tool_listing_is_reported_as_a_config(cli, tmp_path):
+    target = tmp_path / "mcp.json"
+    target.write_text('{"mcpServers": {"a": {"command": "node"}}, // note\n"tools": []}')
+    out = cli("lock", target, "-o", "mcp.lock", expected=2)
+    assert "invalid JSON: line 1" in out
+    assert "tool listing" not in out
+
+
+def test_broken_tool_listing_is_still_reported_as_one(cli, tmp_path):
+    target = tmp_path / "tools.json"
+    target.write_text('{"tools": [{"name": "add", "inputSchema": {}},]')
+    assert "could not read tool listing" in cli("lock", target, "-o", "mcp.lock", expected=2)
+
+
 def test_escaped_key_is_the_same_config(cli, locked, tmp_path):
     target = tmp_path / ".mcp.json"
     target.write_text(json.dumps(CONFIG).replace("mcpServers", "mcp\\u0053ervers"))

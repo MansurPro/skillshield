@@ -91,12 +91,15 @@ def parse_config(text: str) -> dict[str, ServerConfig] | None:
         raise ConfigError(f"invalid JSON: line {exc.lineno}: {exc.msg}") from None
     if not isinstance(data, dict):
         return None
-    groups = {key: data[key] for key in SERVER_KEYS if isinstance(data.get(key), dict)}
+    groups = {key: data[key] for key in SERVER_KEYS if key in data}
     if not groups:
         return None
     if repeated:
         # Clients differ on which of two equal keys they use, so neither can be trusted.
         raise ConfigError("a key is repeated in one object")
+    for group, entries in groups.items():
+        if not isinstance(entries, dict):
+            raise ConfigError(f"invalid {group}: expected an object of servers")
     servers: dict[str, ServerConfig] = {}
     for group, entries in groups.items():
         for name, entry in entries.items():

@@ -196,6 +196,22 @@ def test_config_that_also_holds_a_tool_listing_locks_its_servers(cli, tmp_path):
     assert "HIGH  changed server mail (command)" in out
 
 
+@pytest.mark.parametrize(
+    "servers, message",
+    [
+        ('"mcpServers": {"a": {"command": "node"}}, "mcpServers": null', "a key is repeated"),
+        ('"mcpServers": null', "invalid mcpServers"),
+        ('"mcpServers": [{"command": "node"}]', "invalid mcpServers"),
+        ('"mcpServers": {"a": {"command": "node"}}, "servers": []', "invalid servers"),
+    ],
+)
+def test_unreadable_servers_are_not_hidden_by_a_tool_listing(cli, tmp_path, servers, message):
+    target = tmp_path / "mcp.json"
+    target.write_text("{" + servers + ', "tools": [{"name": "add", "inputSchema": {}}]}')
+    assert message in cli("lock", target, "-o", "mcp.lock", expected=2)
+    assert not (tmp_path / "mcp.lock").exists()
+
+
 def test_escaped_key_is_the_same_config(cli, locked, tmp_path):
     target = tmp_path / ".mcp.json"
     target.write_text(json.dumps(CONFIG).replace("mcpServers", "mcp\\u0053ervers"))

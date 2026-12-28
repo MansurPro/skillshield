@@ -6079,14 +6079,14 @@ def _command_name(word: str) -> str:
     return name
 
 
-def _unpinned_runner_packages(words: list[str]) -> list[str]:
-    """The packages a runner command downloads that are not pinned to one release."""
+def _read_runner(words: list[str]) -> tuple[list[str], str, bool] | None:
+    """What a package runner command downloads, its ecosystem, and whether it runs unasked."""
     words = [word.translate(_QUOTES) for word in words]
     i = _command_index(words)
     while i < len(words) and (words[i] == "env" or _SHELL_ASSIGNMENT.match(words[i])):
         i += 1
     if i >= len(words):
-        return []
+        return None
     named = (_command_name(words[i]),) + tuple(word.lower() for word in words[i + 1 : i + 3])
     for start, ecosystem, package_options, needs_yes in _PACKAGE_RUNNERS:
         if named[: len(start)] != start:
@@ -6115,12 +6115,25 @@ def _unpinned_runner_packages(words: list[str]) -> list[str]:
             elif name in _RUNNER_VALUE_OPTIONS[ecosystem] and not eq:
                 j += 1
             j += 1
-        if needs_yes and not said_yes:
-            return []
         if not packages and positional:
             packages = [positional]
-        return [spec for spec in packages if not _runner_package_is_pinned(spec, ecosystem)]
-    return []
+        return packages, ecosystem, said_yes or not needs_yes
+    return None
+
+
+def runner_packages(words: list[str]) -> list[str]:
+    """The packages a runner command such as npx or uvx downloads, as written."""
+    runner = _read_runner(words)
+    return runner[0] if runner else []
+
+
+def _unpinned_runner_packages(words: list[str]) -> list[str]:
+    """The packages a runner command downloads that are not pinned to one release."""
+    runner = _read_runner(words)
+    if runner is None or not runner[2]:
+        return []
+    packages, ecosystem, _ = runner
+    return [spec for spec in packages if not _runner_package_is_pinned(spec, ecosystem)]
 
 
 def _shell_runner_matches(text: str) -> list[str]:

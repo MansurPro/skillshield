@@ -1,4 +1,4 @@
-"""Lock skills or a saved MCP tool listing, and report what changed since."""
+"""Lock skills, a saved MCP tool listing or an MCP client config, and report what changed."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from skillshield.ci import _is_scanned, highest_level
 from skillshield.frontmatter import declared_tools, parse_frontmatter
 from skillshield.ignore import _FINGERPRINT_RE, IgnoreFile, finding_fingerprint
 from skillshield.mcp import parse_listing
+from skillshield.mcp_config import parse_config
 from skillshield.models import SkillScanResult
 from skillshield.scanner import COMPILED_PYTHON_EXTENSIONS, SkillScanner, _dir_is_skipped
 
@@ -391,6 +392,79 @@ def _compare_tools(old: dict, new: dict) -> dict:
     return {"changed": bool(changes), "tools": changes}
 
 
+# The parts of a server entry kept only as fingerprints, because any of them can hold a secret.
+_SERVER_HASHES = ("command", "args", "url", "settings")
+_SERVER_NAMES = ("env", "headers", "packages")
+# A change to one of these runs or contacts something that was not reviewed.
+_SERVER_HIGH = frozenset({"command", "args", "url"})
+
+
+def build_server_lock(target: Path) -> dict:
+    """Record what each server in an MCP client config runs or connects to.
+
+    Commands, arguments, URLs and other settings are kept as fingerprints. Environment
+    variables and headers are kept by name only, so a new value is not a change.
+    """
+    if not stat.S_ISREG(target.stat().st_mode):
+        raise LockError(f"{target} is not a regular file")
+    try:
+        config = parse_config(target.read_text(encoding="utf-8"))
+        if config is None:
+            raise LockError(f"{target} is not an MCP client config")
+        servers = {}
+        for name, server in config.items():
+            entry: dict = {part: _fingerprint(getattr(server, part)) for part in _SERVER_HASHES}
+            entry.update({part: getattr(server, part) for part in _SERVER_NAMES})
+            entry["host"] = server.host
+            servers[name] = {"fingerprint": _fingerprint([name, entry]), **entry}
+    except (ValueError, RecursionError) as exc:
+        raise LockError(f"could not read MCP client config {target}: {exc}") from exc
+    return {
+        "lock_version": LOCK_VERSION,
+        "skillshield_version": __version__,
+        "locked_at": _now(),
+        "servers": servers,
+    }
+
+
+def _is_server_entry(name: str, entry: object) -> bool:
+    if not name.strip() or not isinstance(entry, dict):
+        return False
+    rest = {key: value for key, value in entry.items() if key != "fingerprint"}
+    return (
+        rest.keys() == {*_SERVER_HASHES, *_SERVER_NAMES, "host"}
+        and all(isinstance(rest[part], str) for part in _SERVER_HASHES)
+        and all(
+            isinstance(rest[part], list) and all(isinstance(item, str) for item in rest[part])
+            for part in _SERVER_NAMES
+        )
+        and (rest["host"] is None or isinstance(rest["host"], str))
+        and entry.get("fingerprint") == _fingerprint([name, rest])
+    )
+
+
+def _compare_servers(old: dict, new: dict) -> dict:
+    changes: dict[str, dict] = {}
+    for name in sorted(old.keys() | new.keys()):
+        if name not in old:
+            changes[name] = {"change": "added", "severity": "HIGH"}
+        elif name not in new:
+            changes[name] = {"change": "removed", "severity": "MEDIUM"}
+        elif old[name]["fingerprint"] != new[name]["fingerprint"]:
+            before, after = old[name], new[name]
+            compared = (*_SERVER_HASHES, "env", "headers")
+            parts = [part for part in compared if before[part] != after[part]]
+            changes[name] = {
+                "change": "changed",
+                "parts": parts,
+                "severity": "HIGH" if _SERVER_HIGH.intersection(parts) else "MEDIUM",
+            }
+            for part in ("packages", "host", "env", "headers"):
+                if before[part] != after[part]:
+                    changes[name][part] = {"locked": before[part], "current": after[part]}
+    return {"changed": bool(changes), "servers": changes}
+
+
 def _is_skill_entry(entry: object) -> bool:
     return (
         isinstance(entry, dict)
@@ -447,6 +521,15 @@ def read_lock(lock_file: Path) -> dict:
             or not all(_is_tool_entry(name, entry) for name, entry in tools.items())
         ):
             raise LockError(f"{lock_file} is not a skillshield tool lock file")
+        return data
+    if "servers" in data:
+        servers = data["servers"]
+        if (
+            "skills" in data
+            or not isinstance(servers, dict)
+            or not all(_is_server_entry(name, entry) for name, entry in servers.items())
+        ):
+            raise LockError(f"{lock_file} is not a skillshield server lock file")
         return data
     skills = data.get("skills")
     if (
@@ -690,8 +773,8 @@ def _new_findings(
 def verify(
     target: Path, lock_file: Path, *, rescan: bool = False, ignore: IgnoreFile | None = None
 ) -> dict:
-    """Compare a saved MCP listing or the skills under target with lock_file, or return
-    just the new findings in the skills in rescan mode.
+    """Compare a saved MCP listing, an MCP client config or the skills under target with
+    lock_file, or return just the new findings in the skills in rescan mode.
 
     Only locked skills under target are compared, so verifying one skill of a
     locked folder does not report the others as missing.
@@ -701,6 +784,10 @@ def verify(
         if rescan:
             raise LockError(f"{lock_file} locks a tool listing; --rescan reads locked skills")
         return _compare_tools(locked["tools"], build_tool_lock(target)["tools"])
+    if "servers" in locked:
+        if rescan:
+            raise LockError(f"{lock_file} locks MCP servers; --rescan reads locked skills")
+        return _compare_servers(locked["servers"], build_server_lock(target)["servers"])
     lock_dir = os.path.dirname(os.path.abspath(lock_file))
     paths = {key: os.path.abspath(os.path.join(lock_dir, key)) for key in locked["skills"]}
     root = os.path.abspath(target)

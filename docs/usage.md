@@ -17,6 +17,8 @@ skillshield lock ./skills/                 # record a hash of every file in each
 skillshield verify ./skills/               # report what changed since the lock
 skillshield lock tools.json -o tools.lock  # record the tools in a saved MCP listing
 skillshield verify tools.json --lock tools.lock
+skillshield lock .mcp.json -o mcp.lock     # record the servers in an MCP client config
+skillshield verify .mcp.json --lock mcp.lock
 skillshield verify ./skills/ --rescan      # report new findings in added or changed files
 skillshield lock --folder my-agent/        # lock a folder with no SKILL.md as one unit
 skillshield --version

@@ -789,13 +789,12 @@ def _print_servers(report: dict, lock_file: str) -> None:
         parts = [_SERVER_PARTS.get(part, part) for part in change.get("parts", [])]
         detail = f" ({', '.join(parts)})" if parts else ""
         print(f"{change['severity']}  {change['change']} server {_shown(name)}{detail}")
-        for part, label in (("packages", "package"), ("host", "host")):
-            if part in change:
-                old, new = (
-                    _shown(", ".join(value) if isinstance(value, list) else value or "") or "(none)"
-                    for value in (change[part]["locked"], change[part]["current"])
-                )
-                print(f"  {label}  {old} -> {new}")
+        if "packages" in change:
+            old, new = (
+                _shown(", ".join(change["packages"][side])) or "(none)"
+                for side in ("locked", "current")
+            )
+            print(f"  package  {old} -> {new}")
         for part in ("env", "headers"):
             if part in change:
                 old, new = (set(change[part][side]) for side in ("locked", "current"))

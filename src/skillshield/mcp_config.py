@@ -6,7 +6,6 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from skillshield.rules import runner_packages
 
@@ -27,7 +26,7 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True)
 class ServerConfig:
-    """One server entry. Only env, headers, packages and host are safe to show."""
+    """One server entry. Only env, headers and packages are safe to show."""
 
     command: object
     args: object
@@ -36,7 +35,6 @@ class ServerConfig:
     env: list[str]
     headers: list[str]
     packages: list[str]
-    host: str | None
 
 
 def _names(name: str, entry: dict, field: str) -> list[str]:
@@ -63,15 +61,6 @@ def _packages(command: object, args: object) -> list[str]:
         if match:
             shown.append(f"{match['name']} {match['version'] or '(no version)'}")
     return shown
-
-
-def _host(url: object) -> str | None:
-    if not isinstance(url, str):
-        return None
-    try:
-        return urlsplit(url).hostname
-    except ValueError:
-        return None
 
 
 def parse_config(text: str) -> dict[str, ServerConfig] | None:
@@ -119,7 +108,6 @@ def parse_config(text: str) -> dict[str, ServerConfig] | None:
                 env=_names(name, entry, "env"),
                 headers=_names(name, entry, "headers"),
                 packages=_packages(command, args),
-                host=_host(url),
             )
     return servers
 

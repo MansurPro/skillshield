@@ -415,7 +415,6 @@ def build_server_lock(target: Path) -> dict:
         for name, server in config.items():
             entry: dict = {part: _fingerprint(getattr(server, part)) for part in _SERVER_HASHES}
             entry.update({part: getattr(server, part) for part in _SERVER_NAMES})
-            entry["host"] = server.host
             servers[name] = {"fingerprint": _fingerprint([name, entry]), **entry}
     except (ValueError, RecursionError) as exc:
         raise LockError(f"could not read MCP client config {target}: {exc}") from exc
@@ -432,13 +431,12 @@ def _is_server_entry(name: str, entry: object) -> bool:
         return False
     rest = {key: value for key, value in entry.items() if key != "fingerprint"}
     return (
-        rest.keys() == {*_SERVER_HASHES, *_SERVER_NAMES, "host"}
+        rest.keys() == {*_SERVER_HASHES, *_SERVER_NAMES}
         and all(isinstance(rest[part], str) for part in _SERVER_HASHES)
         and all(
             isinstance(rest[part], list) and all(isinstance(item, str) for item in rest[part])
             for part in _SERVER_NAMES
         )
-        and (rest["host"] is None or isinstance(rest["host"], str))
         and entry.get("fingerprint") == _fingerprint([name, rest])
     )
 
@@ -459,7 +457,7 @@ def _compare_servers(old: dict, new: dict) -> dict:
                 "parts": parts,
                 "severity": "HIGH" if _SERVER_HIGH.intersection(parts) else "MEDIUM",
             }
-            for part in ("packages", "host", "env", "headers"):
+            for part in _SERVER_NAMES:
                 if before[part] != after[part]:
                     changes[name][part] = {"locked": before[part], "current": after[part]}
     return {"changed": bool(changes), "servers": changes}

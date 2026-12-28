@@ -92,10 +92,22 @@ def test_new_server_is_high_and_removed_server_is_medium(locked):
     assert "MEDIUM  removed server docs" in locked(lambda s: s.pop("docs"))
 
 
-def test_changed_host_is_shown(locked):
-    out = locked(lambda s: s["docs"].update(url="https://mcp.example.net/"))
-    assert "HIGH  changed server docs (URL)" in out
-    assert "host  mcp.example.com -> mcp.example.net" in out
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://sk-test-000000.example.com/",
+        "https://sk-test-000000@example.com/",
+        "https://example.com/sk-test-000000",
+        "https://example.com/?key=sk-test-000000#sk-test-000000",
+        "sk-test-000000",
+    ],
+)
+@pytest.mark.parametrize("form", ["text", "json"])
+def test_changed_url_is_high_and_no_part_of_it_is_shown(cli, locked, tmp_path, url, form):
+    out = locked(lambda s: s["docs"].update(url=url), "--format", form)
+    assert "HIGH" in out and "docs" in out and "sk-test" not in out
+    cli("lock", ".mcp.json", "-o", "new.lock")
+    assert "sk-test" not in (tmp_path / "new.lock").read_text()
 
 
 def test_new_env_name_and_other_setting_are_medium(locked):

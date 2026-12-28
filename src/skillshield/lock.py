@@ -8,11 +8,12 @@ import os
 import re
 import secrets
 import stat
+from bisect import bisect_left
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from skillshield import __version__
-from skillshield.archives import is_archive
+from skillshield.archives import is_archive, is_office_text, office_text, read_archive_file
 from skillshield.ci import _is_scanned, highest_level
 from skillshield.frontmatter import declared_tools, parse_frontmatter
 from skillshield.ignore import _FINGERPRINT_RE, IgnoreFile, finding_fingerprint
@@ -23,8 +24,11 @@ from skillshield.scanner import (
     COMPILED_PYTHON_EXTENSIONS,
     SkillScanner,
     _dir_is_skipped,
+    _is_text_member,
+    _member_encoding,
     _prepare_views,
     _read_text,
+    decode_text,
 )
 
 LOCK_VERSION = 1
@@ -216,24 +220,55 @@ def _is_runtime_fetch(snippet: str) -> bool:
     return any(_remote_instructions_spans(view.text) for view in _prepare_views(snippet))
 
 
-def _fetches_in_text(path: Path) -> tuple[list[str], set[int]]:
-    """The fetches written in a file's own text, and the lines where they start.
+def _spans_in_text(text: str) -> list[tuple[str, int]]:
+    """Each fetch in a text, as the scanner reads it, with the line where it starts."""
+    found = []
+    for view in _prepare_views(text):
+        spans = _remote_instructions_spans(view.text)
+        if not spans:
+            continue
+        # Found once, so a text with many fetches is not counted through for each.
+        newlines = [m.start() for m in re.finditer("\n", view.text)]
+        for start, end in spans:
+            found.append((view.text[start:end], bisect_left(newlines, start) + 1))
+    return found
 
-    Empty for an archive or compiled Python, whose findings are in what was unpacked.
-    """
-    if is_archive(path.name) or path.suffix.lower() in COMPILED_PYTHON_EXTENSIONS:
-        return [], set()
+
+def _fetches_in_archive(path: Path) -> list[str]:
+    """The fetches in the members of an archive that the scanner reads, naming each member."""
     try:
-        text = _read_text(path)
+        contents = read_archive_file(path)
+    except OSError:
+        return []
+    snippets = []
+    for member in contents.members:
+        inner = PurePosixPath(member.name)
+        office = is_office_text(member)
+        if inner.suffix.lower() in COMPILED_PYTHON_EXTENSIONS or not (
+            office or _is_text_member(inner, member.data)
+        ):
+            continue
+        text = decode_text(member.data, _member_encoding(member.data))
+        if office:
+            text = office_text(member.name, text)
+        snippets += [f"{path.name}!{member.path}: {s}" for s, _ in _spans_in_text(text)]
+    return snippets
+
+
+def _fetches_in_text(path: Path) -> tuple[list[str], set[int]]:
+    """The fetches written in a file, and for a text file the lines where they start.
+
+    A member of an archive has no line in the archive, and compiled Python has no text.
+    """
+    if path.suffix.lower() in COMPILED_PYTHON_EXTENSIONS:
+        return [], set()
+    if is_archive(path.name):
+        return _fetches_in_archive(path), set()
+    try:
+        found = _spans_in_text(_read_text(path))
     except (OSError, ValueError):
         return [], set()
-    snippets: list[str] = []
-    lines: set[int] = set()
-    for view in _prepare_views(text):
-        for start, end in _remote_instructions_spans(view.text):
-            snippets.append(view.text[start:end])
-            lines.add(view.text.count("\n", 0, start) + 1)
-    return snippets, lines
+    return [snippet for snippet, _ in found], {line for _, line in found}
 
 
 def _runtime_fetches(skill: Path, results: dict[str, SkillScanResult]) -> list[dict]:
@@ -249,15 +284,16 @@ def _runtime_fetches(skill: Path, results: dict[str, SkillScanResult]) -> list[d
             if finding.rule_id != RULE_RUG_PULL.id:
                 continue
             # A finding with many matches shows only the first of them, and its lines
-            # cover its other matches too, so the file's text is read for both. The
-            # snippets still tell of a fetch the text does not show as written: one that
-            # was decoded, or one inside an archive.
+            # cover its other matches too, so the file is read again for both. The
+            # snippets still tell of a fetch the file does not show as written: one
+            # that was decoded.
             shown = [s for s in finding.snippets if _is_runtime_fetch(s)]
             written, lines = _fetches_in_text(skill / key)
             if not (shown or written):
                 continue
-            if len(shown) == len(finding.snippets) and not is_archive(key):
-                lines |= set(finding.line_numbers)
+            if not written and len(shown) == len(finding.snippets) and not is_archive(key):
+                # Only decoded fetches, and nothing else matched: the finding's lines are theirs.
+                lines = set(finding.line_numbers)
             fetches.append(
                 {
                     "file": key,

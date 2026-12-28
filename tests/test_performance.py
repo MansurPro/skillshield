@@ -48,6 +48,9 @@ def test_script_capabilities_stay_fast(filename, payload):
         ("script.js", "const re = /[a" + "[/" * 20_000 + "`]/;\nfetch(url)"),
         ("script.js", "const client = " + "flag ? { id: 1 } : " * 5_000 + "{ fetch(x) {} }"),
         ("script.ps1", "Set-Content -Value:notes -Path:report.txt\n" * 5_000),
+        ("script.sh", "echo 'ordinary text'\n" * 20_000),
+        ("script.sh", "LABEL=" + r"a\b" * 50_000 + r" pri\ntenv LANG"),
+        ("script.js", "const ok = !/x?/.test(s); const n = obj.return / 2;\n" * 3_000),
     ],
     ids=[
         "nested_calls",
@@ -61,6 +64,9 @@ def test_script_capabilities_stay_fast(filename, payload):
         "literal_open_brackets",
         "conditional_objects",
         "named_parameters",
+        "quoted_text",
+        "escaped_command",
+        "unary_regex_and_division",
     ],
 )
 def test_script_capability_delimiters_stay_fast(filename, payload):

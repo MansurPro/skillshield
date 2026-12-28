@@ -99,6 +99,7 @@ def script_capabilities(source: str, filename: str) -> list[Capability]:
 _SHELL_HINT = re.compile(
     r"[<>]|\b(?:curl|wget|nc|netcat|env|printenv|bash|sh|zsh|eval|cat|cp|tee)\b", re.I
 )
+_SHELL_QUOTING = str.maketrans("", "", "'\"\\")
 _PS_NETWORK = {"invoke-webrequest", "invoke-restmethod", "iwr", "irm"}
 _PS_WRITE = {"set-content", "add-content", "out-file"}
 _HEREDOC = re.compile(r"""<<(-?)[ \t]*(['"]?)(\\?)([\w.-]+)\2(?=\s|$)""")
@@ -321,7 +322,12 @@ def _shell_parts(source: str, powershell: bool) -> Iterator[tuple[int, str, str]
         if powershell:
             code, ps_state = _powershell_code(line, ps_state)
         elif not _SHELL_HINT.search(line):
-            continue
+            # Only the prefilter sees flattened fragments. The splitter still
+            # needs the original quoting to distinguish arguments from commands.
+            if "'" not in line and '"' not in line and "\\" not in line:
+                continue
+            if not _SHELL_HINT.search(line.translate(_SHELL_QUOTING)):
+                continue
         if not code.strip() or code.lstrip().startswith("#"):
             continue
         for stage in _script_stages(code, powershell):
@@ -332,6 +338,23 @@ def _shell_parts(source: str, powershell: bool) -> Iterator[tuple[int, str, str]
             if "$(" in stage or ("`" in stage and not powershell):
                 for part in _inner_stages(stage, powershell):
                     yield number, line, part
+
+
+def _shell_column(stage: str, word: str, powershell: bool) -> int:
+    if powershell:
+        return stage.replace("\\", "/").find(word)
+    column = stage.find(word)
+    if column >= 0 or "\\" not in stage:
+        return column
+    # _read_stage consumes unquoted backslashes. Map a match back to the
+    # original text, including any escapes before the command.
+    offset = stage.replace("\\", "").find(word.replace("\\", ""))
+    for i, char in enumerate(stage):
+        if offset <= 0:
+            return i
+        if char != "\\":
+            offset -= 1
+    return 0
 
 
 def shell_capabilities(source: str, *, powershell: bool = False) -> list[Capability]:
@@ -345,10 +368,8 @@ def shell_capabilities(source: str, *, powershell: bool = False) -> list[Capabil
             if len(line) <= 160:
                 snippet = _snippet(line)
             else:
-                # The PowerShell reader normalizes path separators for matching.
                 evidence = part.lstrip()
-                column = (evidence.replace("\\", "/") if powershell else evidence).find(word)
-                snippet = _snippet(evidence, max(column, 0))
+                snippet = _snippet(evidence, _shell_column(evidence, word, powershell))
             result.append(Capability(name, number, snippet))
             last[name] = number
     return result
@@ -363,6 +384,7 @@ _JS_TOKEN = re.compile(
 )
 # In an ordinary character class both / and [ are data until an unescaped ].
 _JS_REGEX = re.compile(r"/(?:\\.|[^/\\\n\[]|\[(?:\\.|[^\]\\\n])*\])+/[a-z]*")
+_REGEX_PREFIXES = {"=", "(", "[", "{", ",", ":", ";", "?", "??", "=>", "~", "&", "|"}
 _TEMPLATE_END = re.compile(r"\\.|`|\$\{", re.DOTALL)
 _JS_READ = {"readFile", "readFileSync", "createReadStream"}
 _JS_WRITE = {"writeFile", "writeFileSync", "appendFile", "appendFileSync", "createWriteStream"}
@@ -373,7 +395,7 @@ def _js_tokens(source: str) -> Iterator[tuple[str, int]]:
     retry_regex_at = 0
     before = previous = ""
     conditions: list[bool] = []
-    after_condition = False
+    can_start_regex = True
     # Braces inside a template expression belong to JS until its matching }.
     expressions: list[int] = []
     while match := _JS_TOKEN.search(source, pos):
@@ -396,11 +418,7 @@ def _js_tokens(source: str) -> Iterator[tuple[str, int]]:
                 return
         elif expressions and token in {"{", "}"}:
             expressions[-1] += 1 if token == "{" else -1
-        if (
-            token == "/"
-            and match.start() >= retry_regex_at
-            and (after_condition or previous in {"", "=", "(", ",", ":", "return", "=>"})
-        ):
+        if token == "/" and can_start_regex and match.start() >= retry_regex_at:
             literal = _JS_REGEX.match(source, match.start())
             if literal:
                 pos = literal.end()
@@ -412,13 +430,18 @@ def _js_tokens(source: str) -> Iterator[tuple[str, int]]:
                 retry_regex_at = end if end >= 0 else len(source)
         # A statement can start with a regex after if (...) or while (...).
         # After an ordinary call, even obj.if(...), the slash means division.
-        after_condition = False
+        # A prefix ! still expects an operand. A TypeScript postfix ! leaves
+        # a completed expression, so a following slash still means division.
+        if token != "!":
+            can_start_regex = token in _REGEX_PREFIXES or (
+                token in {"return", "typeof", "void", "delete"} and previous not in {".", "#"}
+            )
         if token == "(":
             conditions.append(
                 previous in {"if", "while", "for", "with"} and before not in {".", "#"}
             )
         elif token == ")" and conditions:
-            after_condition = conditions.pop()
+            can_start_regex = conditions.pop()
         before, previous = previous, "." if token == "?." else token
         yield previous, match.start()
 

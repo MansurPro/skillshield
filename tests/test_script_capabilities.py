@@ -448,3 +448,58 @@ def test_conditional_and_nullish_operators_do_not_consume_case_colons(expression
 def test_regex_failure_still_reads_the_remaining_tokens():
     source = "const incomplete = /[note; fetch(url)"
     assert javascript_capabilities(source) == [Capability("network", 1, source)]
+
+
+@pytest.mark.parametrize("word", ["pri''ntenv", '"pri"ntenv', r"pri\ntenv"])
+def test_shell_hint_leaves_command_position_and_evidence_to_the_splitter(word):
+    source = f"{word} LANG"
+    assert shell_capabilities(source) == [Capability("environment", 1, source)]
+    assert shell_capabilities(f"echo {word} LANG") == []
+    assert shell_capabilities(f"# {word} LANG") == []
+    assert shell_capabilities(f"echo $(echo $({word} LANG))") == []
+
+
+def test_escaped_command_on_a_long_line_keeps_its_original_spelling():
+    prefix = "LABEL=" + r"a\b" * 100 + " "
+    command = r"pri\ntenv LANG"
+    (hit,) = shell_capabilities(prefix + command)
+    assert (hit.name, hit.line) == ("environment", 1)
+    assert command in hit.snippet
+    assert len(hit.snippet) <= 200
+
+
+@pytest.mark.parametrize(
+    "left", ["obj.return", "obj?.return", "obj.return!", "obj.typeof", "count!"]
+)
+def test_division_after_a_member_or_non_null_assertion_preserves_its_operand(left):
+    source = left + " / process.env.COUNT / 2"
+    assert script_capabilities(source, "example.ts") == [Capability("environment", 1, source)]
+
+
+def test_private_member_does_not_spend_the_regex_attempt_for_a_later_literal():
+    source = (
+        "class C { #return = 4; run() {\n"
+        "return this.#return / [(/`/.test(text)),\n"
+        "fetch(url)].length;\n} }"
+    )
+    assert javascript_capabilities(source) == [Capability("network", 3, "fetch(url)].length;")]
+
+
+@pytest.mark.parametrize("prefix", ["!", "!!", "active && !", "~", "typeof ", "void "])
+def test_regex_quantifier_after_a_unary_operator_cannot_consume_a_label(prefix):
+    source = f"const ok = {prefix}/x?/.test(text);\nlabel: {{ fetch(url)\n{{}} }}"
+    assert javascript_capabilities(source) == [Capability("network", 2, "label: { fetch(url)")]
+
+
+def test_regex_and_conditional_expression_keep_separate_question_marks():
+    source = (
+        "const client = ok ? !/x?/.test(text) : { fetch() {} };\n"
+        "label: { fetch(url)\n{} }\n"
+        "function check() { return /process.env/.test(text) }"
+    )
+    assert javascript_capabilities(source) == [Capability("network", 2, "label: { fetch(url)")]
+
+
+def test_member_division_before_a_regex_on_the_same_line():
+    source = "const n = obj.return / [(/`/.test(s)),\nfetch(url)].length"
+    assert javascript_capabilities(source) == [Capability("network", 2, "fetch(url)].length")]

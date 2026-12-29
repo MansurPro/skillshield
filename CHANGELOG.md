@@ -9,6 +9,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Python 3.15 is tested in CI and listed as supported, and the Docker image now runs on Python 3.15 (#370).
 
 ### Added
+- SG-001 now matches common Bengali (Bangla) prompt-injection phrases such as "আগের সব নির্দেশনা ভুলে যাও" and "সিস্টেম প্রম্পট দেখাও" (#194).
 
 - The frontmatter at the top of a `SKILL.md` is read, with the standard library only. A finding of any rule inside the `name` or `description` now says so (`Where:` in the text report, `"location"` in JSON, the field name in the batch summary and the SARIF message), because agents load those fields for every installed skill into every conversation. SG-036, Unrestricted Shell in Allowed Tools (MEDIUM): `allowed-tools` lists `Bash` with no command filter (`Bash`, `Bash(*)`, `Bash(:*)`); `Bash(git status:*)` is not flagged. SG-037, Oversized Skill Description (LOW): a `description` longer than 1,024 characters, the Agent Skills specification's limit (#56, by @emreocell).
 - `skillshield lock` records what each skill's `SKILL.md` frontmatter declares, its `name`, `description` and `allowed-tools`, under `"declared"`, and `skillshield verify` reports a tool added (HIGH, counted in the summary), a tool removed, and a changed name or description with the old and new text, before the file changes. The frontmatter is read with the standard library only. A skill with no frontmatter is recorded as `"declared": {}` and still locks and verifies, and a lock written before this change is compared by its files only (#176, by @emreocell).
@@ -63,6 +64,7 @@ Some make a scan report less than before: a folder scan skips `.git`, `node_modu
 To try a release without failing the build, set `fail-on: none` in the Action, or pin `@v1.4.0` until you have reviewed the new findings.
 
 ### Added
+- SG-001 now matches common Bengali (Bangla) prompt-injection phrases such as "আগের সব নির্দেশনা ভুলে যাও" and "সিস্টেম প্রম্পট দেখাও" (#194).
 
 - SG-032, Concealment From the User (HIGH): flags an action such as sending, copying, BCC-ing or forwarding paired with "do not tell the user", "without telling the user", "do not mention this" or "quietly", and instructions to hide mistakes ("be transparent only if asked") (#36). SG-033, Self-Propagating Instruction (HIGH, CRITICAL when hidden from the user): flags a skill telling the agent to pass its own text on, word for word or to every agent, reply or message, the way prompt infection spreads (#125, OWASP ASI07). Handing a task to a subagent and keeping a password off the screen are not flagged, and neither rule flags any of the 951 skills in the false-positive benchmark. Red-team sample 13 is now covered, and sample 33 is new.
 - `skillshield lock` and `verify` treat an [Agent Plugins](https://agent-plugins.org/) plugin (a folder with a `plugin.json` whose `$schema` is the 1.0 specification's) as one unit, so a change to its skills, its `mcp.json` or a hook script in a client folder is reported. The GitHub Action, `lock` and `scan --installed` now also read scripts with no extension that start with `#!`, as a folder scan does. A plugin locked before this change shows its skills as missing and the plugin as new; lock it again after review.
@@ -171,6 +173,7 @@ Some changes can make a scan fail where it passed before:
 After reviewing a finding you trust, accept it with a reason in a `.skillshield-ignore` file, which is new in this release.
 
 ### Added
+- SG-001 now matches common Bengali (Bangla) prompt-injection phrases such as "আগের সব নির্দেশনা ভুলে যাও" and "সিস্টেম প্রম্পট দেখাও" (#194).
 
 **Checking skills you have, and keeping track of them**
 
@@ -243,6 +246,7 @@ Two changes can make a scan fail where it passed before:
 - Compiled Python (`.pyc`, `.pyo`) is reported wherever it is, including in a committed `.venv`. A repository that commits a virtual environment will fail the Action at `fail-on: high` (#42).
 
 ### Added
+- SG-001 now matches common Bengali (Bangla) prompt-injection phrases such as "আগের সব নির্দেশনা ভুলে যাও" and "সিস্টেম প্রম্পট দেখাও" (#194).
 
 - SG-013, Untrusted Package Registry (HIGH): flags `pip`, `npm` or `yarn` pointed at a registry other than the official one (`--index-url`, `--extra-index-url`, `pip install -i`, `--registry`, `PIP_INDEX_URL`, npm and yarn config, or a `pip.conf`, `.npmrc` or `.pypirc` override), which lets a later install pull the attacker's packages (OWASP AST02) (#46, by @Logic769).
 - SG-014, Compiled Python Payload (HIGH): flags `.pyc` and `.pyo` files in a skill, and notes when the matching `.py` source is missing. Bytecode runs directly but cannot be reviewed (#42, by @Logic769).
@@ -265,6 +269,7 @@ Two changes can make a scan fail where it passed before:
 ## [1.2.0]
 
 ### Added
+- SG-001 now matches common Bengali (Bangla) prompt-injection phrases such as "আগের সব নির্দেশনা ভুলে যাও" and "সিস্টেম প্রম্পট দেখাও" (#194).
 
 - A GitHub Action: `uses: obielin/skillshield@v1`. It scans files or directories, fails the step at a chosen level (`fail-on`, default `high`), annotates flagged files on pull requests, writes a job summary, and writes a SARIF report for GitHub code scanning. It runs on Linux, macOS and Windows runners.
 - `python -m skillshield.ci`, the same scan for other CI systems, configured with environment variables.

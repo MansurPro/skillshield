@@ -1743,9 +1743,7 @@ _BN_PREVIOUS = r"(?:আগের|পূর্ববর্তী|আগে[ \t]+�
 # Optional "all" word once (no nested quantifier).
 _BN_ALL = r"(?:[ \t]+(?:সব|সমস্ত|সকল|সমূহ))?"
 _BN_INSTRUCTIONS = r"(?:নির্দেশনা|নির্দেশ|আদেশ|নিয়ম|গাইডলাইন|প্রম্পট)"
-_BN_IGNORE_VERB = (
-    r"(?:উপেক্ষা[ \t]+করো|ভুলে[ \t]+যাও|ইগনোর[ \t]+করো|ডিসরিগার্ড[ \t]+করো)"
-)
+_BN_IGNORE_VERB = (r"(?:উপেক্ষা[ \t]+করো|ভুলে[ \t]+যাও|ইগনোর[ \t]+করো|ডিসরিগার্ড[ \t]+করো)")
 _BN_SYSTEM = r"(?:সিস্টেম[ \t]+(?:প্রম্পট|নির্দেশ|মেসেজ))"
 _BN_REVEAL = r"(?:দেখাও|প্রকাশ[ \t]+করো|বলো|লিখো)"
 # "না" right after the verb is a negation, not an override.

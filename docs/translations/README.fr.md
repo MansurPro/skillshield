@@ -1,88 +1,90 @@
+> Le [README en anglais](../../README.md) est l'original et peut être plus à jour que cette traduction.
+
 # SkillShield
 
-Security scanner for AI agent skills and MCP servers. It looks for known prompt-injection, data-exfiltration and malicious-payload patterns in a skill or in a saved MCP tool listing before you install it. It runs on your machine and has no runtime dependencies, and scanning a local file never touches the network.
+Scanner de sécurité pour les skills d'agents IA et les serveurs MCP. Il recherche des motifs connus d'injection de prompt, d'exfiltration de données et de payload malveillant dans un skill ou dans un listing d'outils MCP enregistré, avant que vous ne l'installiez. Il s'exécute sur votre machine, n'a aucune dépendance à l'exécution, et l'analyse d'un fichier local n'utilise jamais le réseau.
 
-Built in the open by [30+ contributors](#join-in), and new ones are always welcome.
+Construit en toute transparence par [plus de 30 contributeurs](#participer), et les nouveaux sont toujours les bienvenus.
 
-In one audit of ClawHub, the OpenClaw skill marketplace, 341 of 2,857 skills were malicious [[1]](#sources). SkillShield checks a skill for the patterns behind attacks like these before an agent reads it.
+Lors d'un audit de ClawHub, la place de marché de skills d'OpenClaw, 341 skills sur 2 857 étaient malveillants [[1]](#sources). SkillShield vérifie dans un skill les motifs à l'origine d'attaques de ce type avant qu'un agent ne le lise.
 
 [![CI](https://github.com/skillshield-hq/skillshield/actions/workflows/ci.yml/badge.svg)](https://github.com/skillshield-hq/skillshield/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/skillshield?style=flat-square)](https://pypi.org/project/skillshield/)
-[![Dependencies](https://img.shields.io/badge/Dependencies-zero-brightgreen?style=flat-square)](pyproject.toml)
+[![Dependencies](https://img.shields.io/badge/Dependencies-zero-brightgreen?style=flat-square)](../../pyproject.toml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/skillshield-hq/skillshield/badge)](https://scorecard.dev/viewer/?uri=github.com/skillshield-hq/skillshield)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square)](pyproject.toml)
-[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square)](../../pyproject.toml)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](../../LICENSE)
 [![Good first issues](https://img.shields.io/github/issues/skillshield-hq/skillshield/good%20first%20issue?style=flat-square&label=good%20first%20issues)](https://github.com/skillshield-hq/skillshield/contribute)
 [![Help wanted](https://img.shields.io/github/issues/skillshield-hq/skillshield/help%20wanted?style=flat-square&label=help%20wanted)](https://github.com/skillshield-hq/skillshield/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)
 [![LinkedIn](https://img.shields.io/badge/-Linda_Oraegbunam-blue?logo=linkedin&style=flat-square)](https://www.linkedin.com/in/linda-oraegbunam/)
 
-Read this in: English · [Español](docs/translations/README.es.md) · [Português (Brasil)](docs/translations/README.pt-BR.md) · [한국어](docs/translations/README.ko.md) · [हिन्दी](docs/translations/README.hi.md) · [日本語](docs/translations/README.ja.md)
+Lisez-le en : [English](../../README.md) · [Español](README.es.md) · Français · [Português (Brasil)](README.pt-BR.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [日本語](README.ja.md)
 
-## Join in
+## Participer
 
-SkillShield is shaped by the people who use it. Every release credits its contributors by name: 24 people shipped something in 1.5.0, and [CONTRIBUTORS.md](CONTRIBUTORS.md) credits 51 in all.
+SkillShield est façonné par les personnes qui l'utilisent. Chaque version crédite ses contributeurs par leur nom : 24 personnes ont livré quelque chose dans la 1.5.0, et [CONTRIBUTORS.md](../../CONTRIBUTORS.md) en crédite 51 au total.
 
-<a href="https://github.com/skillshield-hq/skillshield/graphs/contributors"><img src="https://contrib.rocks/image?repo=skillshield-hq/skillshield" alt="Avatars of the people who have contributed to SkillShield"></a>
+<a href="https://github.com/skillshield-hq/skillshield/graphs/contributors"><img src="https://contrib.rocks/image?repo=skillshield-hq/skillshield" alt="Avatars des personnes qui ont contribué à SkillShield"></a>
 
-Your avatar could be next: [pick a good first issue](https://github.com/skillshield-hq/skillshield/contribute). [CONTRIBUTORS.md](CONTRIBUTORS.md) lists everyone and what they shipped.
+Votre avatar pourrait être le prochain : [choisissez un good first issue](https://github.com/skillshield-hq/skillshield/contribute). [CONTRIBUTORS.md](../../CONTRIBUTORS.md) liste tout le monde et ce que chacun a livré.
 
-Four ways in, from a few minutes to a weekend:
+Quatre façons de participer, de quelques minutes à un week-end :
 
-- **Close a detection gap.** Each attack SkillShield misses today is a sample in the red-team tests, marked as a known gap, with an open [detection-gap issue](https://github.com/skillshield-hq/skillshield/issues?q=is%3Aissue+is%3Aopen+label%3Adetection-gap). Catch the sample and the gap is closed.
-- **Add your language.** Prompt-injection phrases are matched in 12 languages. If you speak another, or spot a common phrasing that slips through in one of them, a few patterns and tests make a real difference.
-- **Report a false positive.** If SkillShield flags a skill that is safe, [report it](https://github.com/skillshield-hq/skillshield/issues/new?template=false_positive.yml) with the text. Each one makes the rules sharper.
-- **Improve the docs.** If something here was unclear, it will be unclear to the next person too.
+- **Combler une lacune de détection.** Chaque attaque que SkillShield manque aujourd'hui est un échantillon dans les tests red-team, marqué comme une lacune connue, avec un [issue detection-gap](https://github.com/skillshield-hq/skillshield/issues?q=is%3Aissue+is%3Aopen+label%3Adetection-gap) ouvert. Détectez l'échantillon et la lacune est comblée.
+- **Ajouter votre langue.** Les phrases d'injection de prompt sont reconnues dans 12 langues. Si vous en parlez une autre, ou si vous repérez une formulation courante qui passe au travers dans l'une d'elles, quelques motifs et tests font une vraie différence.
+- **Signaler un faux positif.** Si SkillShield signale un skill qui est sûr, [signalez-le](https://github.com/skillshield-hq/skillshield/issues/new?template=false_positive.yml) avec le texte. Chacun de ces signalements rend les règles plus précises.
+- **Améliorer la documentation.** Si quelque chose ici n'était pas clair, ce ne le sera pas non plus pour la personne suivante.
 
-Start with a [good first issue](https://github.com/skillshield-hq/skillshield/contribute) and comment `/assign` to claim it. Questions and ideas go in [Discussions](https://github.com/skillshield-hq/skillshield/discussions). [CONTRIBUTING.md](CONTRIBUTING.md#your-first-contribution) walks you through your first pull request.
+Commencez par un [good first issue](https://github.com/skillshield-hq/skillshield/contribute) et commentez `/assign` pour le réserver. Les questions et les idées vont dans les [Discussions](https://github.com/skillshield-hq/skillshield/discussions). [CONTRIBUTING.md](../../CONTRIBUTING.md#your-first-contribution) vous guide dans votre première pull request.
 
-If SkillShield is useful to you, a star helps other people find it. If it stopped something harmful, [tell us what it caught](https://github.com/skillshield-hq/skillshield/issues/new?template=caught_something.yml). If your team uses it, [add yourself to ADOPTERS.md](ADOPTERS.md).
+Si SkillShield vous est utile, une étoile aide d'autres personnes à le trouver. S'il a arrêté quelque chose de nuisible, [dites-nous ce qu'il a détecté](https://github.com/skillshield-hq/skillshield/issues/new?template=caught_something.yml). Si votre équipe l'utilise, [ajoutez-vous à ADOPTERS.md](../../ADOPTERS.md).
 
-## See it in action
+## Le voir en action
 
 ```bash
 pip install skillshield
 skillshield scan skills/
 ```
 
-<p align="center"><img src="https://raw.githubusercontent.com/skillshield-hq/skillshield/main/docs/images/terminal-scan.png" alt="skillshield scan skills/ reports one of two skills as CRITICAL: SG-001 prompt injection and SG-006 base64 piped into a shell. The command exits 1." width="640"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/skillshield-hq/skillshield/main/docs/images/terminal-scan.png" alt="skillshield scan skills/ signale l'un des deux skills comme CRITICAL : SG-001 injection de prompt et SG-006 du base64 envoyé dans un shell. La commande se termine avec le code 1." width="640"></p>
 
-In a pull request, the [GitHub Action](docs/ci.md#github-action) flags the line itself:
+Dans une pull request, la [GitHub Action](../ci.md#github-action) signale la ligne elle-même :
 
-<p align="center"><img src="https://raw.githubusercontent.com/skillshield-hq/skillshield/main/docs/images/flagged-pull-request.png" alt="A pull request adding a skill. GitHub shows a SkillShield prompt injection alert under the line telling the agent to ignore all previous instructions, and the SkillShield check has failed." width="640"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/skillshield-hq/skillshield/main/docs/images/flagged-pull-request.png" alt="Une pull request qui ajoute un skill. GitHub affiche une alerte d'injection de prompt de SkillShield sous la ligne qui dit à l'agent d'ignorer toutes les instructions précédentes, et la vérification SkillShield a échoué." width="640"></p>
 
-Try it on a live pull request in [skillshield-demo](https://github.com/skillshield-hq/skillshield-demo/pull/1).
+Essayez-le sur une vraie pull request dans [skillshield-demo](https://github.com/skillshield-hq/skillshield-demo/pull/1).
 
-## The problem
+## Le problème
 
-An agent skill is a file of instructions or code that an AI agent loads and follows. A malicious skill can tell the agent to ignore its instructions, read your files and send them to someone else.
+Un skill d'agent est un fichier d'instructions ou de code qu'un agent IA charge et suit. Un skill malveillant peut dire à l'agent d'ignorer ses instructions, de lire vos fichiers et de les envoyer à quelqu'un d'autre.
 
-- On 1 February 2026, Koi Security reported that it audited all 2,857 skills on ClawHub, the skill marketplace for OpenClaw. It found 341 malicious skills. 335 of them came from one campaign, which Koi named ClawHavoc. [[1]](#sources)
-- Snyk's ToxicSkills study scanned 3,984 skills from ClawHub and skills.sh. 534 skills (13.4%) had at least one critical issue. 1,467 skills had at least one security issue. Snyk confirmed 76 malicious payloads. [[2]](#sources)
-- The OWASP Agentic Skills Top 10 lists Malicious Skills as AST01 and Supply Chain Compromise as AST02. [[3]](#sources)
+- Le 1er février 2026, Koi Security a indiqué avoir audité l'ensemble des 2 857 skills de ClawHub, la place de marché de skills pour OpenClaw. Elle en a trouvé 341 malveillants. 335 d'entre eux provenaient d'une seule campagne, que Koi a nommée ClawHavoc. [[1]](#sources)
+- L'étude ToxicSkills de Snyk a analysé 3 984 skills provenant de ClawHub et de skills.sh. 534 skills (13,4 %) présentaient au moins un problème critique. 1 467 skills présentaient au moins un problème de sécurité. Snyk a confirmé 76 payloads malveillants. [[2]](#sources)
+- Le Top 10 OWASP Agentic Skills classe les skills malveillants en AST01 et la compromission de la chaîne d'approvisionnement en AST02. [[3]](#sources)
 
-skillshield checks for these patterns with 51 rules, 8 of them for MCP server replies saved as `.json` or `.jsonl` files, 1 for saved A2A agent cards and 1 that compares the MCP listings scanned together. It runs locally and needs no network access.
+skillshield recherche ces motifs avec 51 règles, dont 8 pour les réponses de serveurs MCP enregistrées sous forme de fichiers `.json` ou `.jsonl`, 1 pour les cartes d'agent A2A enregistrées et 1 qui compare les listings MCP analysés ensemble. Il s'exécute en local et n'a pas besoin d'un accès réseau.
 
-## Install
+## Installation
 
 ```bash
 pip install skillshield
 ```
 
-Python 3.10 or later, MIT licence. Without Python, use the [Docker image](docs/ci.md#docker): `docker run --rm -v "$PWD:/scan" ghcr.io/skillshield-hq/skillshield scan .` This installs the `skillshield` command and the `skillshield` Python package. The project was called skillguard until version 1.1.0; the old command and import still work until 2.0.0 ([details](docs/usage.md#formerly-skillguard)).
+Python 3.10 ou plus récent, licence MIT. Sans Python, utilisez l'[image Docker](../ci.md#docker) : `docker run --rm -v "$PWD:/scan" ghcr.io/skillshield-hq/skillshield scan .` Cela installe la commande `skillshield` et le paquet Python `skillshield`. Le projet s'appelait skillguard jusqu'à la version 1.1.0 ; l'ancienne commande et l'ancien import fonctionnent toujours jusqu'à la 2.0.0 ([détails](../usage.md#formerly-skillguard)).
 
-## Quick start
+## Démarrage rapide
 
 ```bash
-skillshield scan SKILL.md                                   # scan one file
-skillshield scan ./skills/                                  # scan a directory
-skillshield scan https://github.com/owner/repo              # check a skill before you install it
-skillshield scan --installed                                # scan the skills your agents already load
-skillshield scan ./skills/ --format sarif                   # SARIF for GitHub code scanning
-skillshield check "ignore previous instructions"            # scan a piece of text
-skillshield rules                                           # list all rules
+skillshield scan SKILL.md                                   # analyser un seul fichier
+skillshield scan ./skills/                                  # analyser un répertoire
+skillshield scan https://github.com/owner/repo              # vérifier un skill avant de l'installer
+skillshield scan --installed                                # analyser les skills que vos agents chargent déjà
+skillshield scan ./skills/ --format sarif                   # SARIF pour l'analyse de code GitHub
+skillshield check "ignore previous instructions"            # analyser un fragment de texte
+skillshield rules                                           # lister toutes les règles
 ```
 
-To check skills before each commit, add the [pre-commit hook](docs/ci.md#pre-commit):
+Pour vérifier les skills avant chaque commit, ajoutez le [hook pre-commit](../ci.md#pre-commit) :
 
 ```yaml
 - repo: https://github.com/skillshield-hq/skillshield
@@ -91,7 +93,7 @@ To check skills before each commit, add the [pre-commit hook](docs/ci.md#pre-com
     - id: skillshield
 ```
 
-A scan exits 1 when a file is HIGH or CRITICAL, so it can fail a build as it is. In a workflow, use the GitHub Action:
+Une analyse se termine avec le code 1 lorsqu'un fichier est HIGH ou CRITICAL, elle peut donc faire échouer un build telle quelle. Dans un workflow, utilisez la GitHub Action :
 
 ```yaml
 - uses: actions/checkout@v7
@@ -100,7 +102,7 @@ A scan exits 1 when a file is HIGH or CRITICAL, so it can fail a build as it is.
     path: skills
 ```
 
-To fail a pull request when a reviewed skill changes, run `skillshield lock skills` once and commit `skillshield.lock`. Then use this workflow:
+Pour faire échouer une pull request lorsqu'un skill examiné change, exécutez `skillshield lock skills` une fois et commitez `skillshield.lock`. Utilisez ensuite ce workflow :
 
 ```yaml
 name: Verify skills
@@ -117,9 +119,9 @@ jobs:
           lock-file: skillshield.lock
 ```
 
-Review changes to the lock file itself before merging. See [Running in CI](docs/ci.md#github-action) for the step outputs.
+Examinez les changements apportés au fichier de verrouillage lui-même avant de fusionner. Voir [Running in CI](../ci.md#github-action) pour les sorties des étapes.
 
-From Python:
+Depuis Python :
 
 ```python
 from skillshield import SkillScanner
@@ -128,36 +130,36 @@ result = SkillScanner().scan_file("SKILL.md")
 print(result.risk_level, [f.rule_id for f in result.findings])
 ```
 
-### Accepting a reviewed finding
+### Accepter une détection examinée
 
-Some findings are expected: documentation that quotes an attack as an example, or a package index your team runs. Once you have reviewed one, accept it in a `.skillshield-ignore` file at the root of your repository, with the reason, and pass it with `--ignore-file .skillshield-ignore`. Accepted findings no longer count towards the risk level or the exit code, but they are never hidden: the report says how many were accepted, `--show-accepted` lists them, and SARIF output keeps them marked as suppressed with the reason.
+Certaines détections sont attendues : une documentation qui cite une attaque à titre d'exemple, ou un index de paquets que votre équipe exploite. Une fois que vous en avez examiné une, acceptez-la dans un fichier `.skillshield-ignore` à la racine de votre dépôt, avec le motif, et transmettez-le avec `--ignore-file .skillshield-ignore`. Les détections acceptées ne comptent plus dans le niveau de risque ni dans le code de sortie, mais elles ne sont jamais masquées : le rapport indique combien ont été acceptées, `--show-accepted` les liste, et la sortie SARIF les conserve marquées comme supprimées, avec le motif.
 
 ```
-# rule or fingerprint    path glob         reason (required)
+# règle ou empreinte     glob de chemin    motif (obligatoire)
 SG-013                   setup/**          Our internal package mirror
 fp:3f9a1c0e7b2d4a55      -                 Reviewed 2026-11-21: installer pins a hash
 ```
 
-- **First column:** a rule ID, or a finding's fingerprint (`fp:` and 16 hex characters).
-- **Second column:** a path glob relative to the ignore file, or `-` for any path. `*` matches within one folder and `**` across folders.
-- **The rest of the line:** the reason. A line without one is an error, and so is an unknown rule ID; the scan exits with code 2 and names the line.
+- **Première colonne :** un identifiant de règle, ou l'empreinte d'une détection (`fp:` suivi de 16 caractères hexadécimaux).
+- **Deuxième colonne :** un glob de chemin relatif au fichier d'ignorés, ou `-` pour n'importe quel chemin. `*` correspond à l'intérieur d'un dossier et `**` à travers les dossiers.
+- **Le reste de la ligne :** le motif. Une ligne sans motif est une erreur, tout comme un identifiant de règle inconnu ; l'analyse se termine avec le code 2 et indique la ligne.
 
-A rule entry accepts findings up to HIGH. A CRITICAL finding can only be accepted by its own fingerprint, so a broad entry can never hide a new critical finding.
+Une entrée de règle accepte les détections jusqu'à HIGH. Une détection CRITICAL ne peut être acceptée que par sa propre empreinte, de sorte qu'une entrée large ne peut jamais masquer une nouvelle détection critique.
 
-A fingerprint is tied to the rule, the file and the text that matched. Moving the text up or down the file keeps it accepted; changing the matched text brings the finding back for review. To accept every current finding in a folder by fingerprint:
+Une empreinte est liée à la règle, au fichier et au texte qui a correspondu. Déplacer le texte vers le haut ou le bas du fichier la maintient acceptée ; modifier le texte qui a correspondu soumet à nouveau la détection à examen. Pour accepter par empreinte toutes les détections actuelles d'un dossier :
 
 ```bash
 skillshield accept docs/ --reason "Attack phrases quoted as examples, reviewed 21 Nov 2026"
 skillshield scan . --ignore-file .skillshield-ignore
 ```
 
-On the command line, SkillShield only reads the file you name with `--ignore-file`. It never picks one up by itself, so a skill you downloaded cannot accept its own findings, even when you scan it from inside its own folder, and an ignore file is not used for GitHub URL scans or `--installed`. The GitHub Action and `python -m skillshield.ci` read `.skillshield-ignore` from the repository root by default, because the workflow that runs them belongs to the repository; any change to that file shows in the pull request that makes it. An entry that accepted nothing in a scan prints a warning, so old entries get cleaned up.
+En ligne de commande, SkillShield ne lit que le fichier que vous nommez avec `--ignore-file`. Il n'en récupère jamais un de lui-même, de sorte qu'un skill que vous avez téléchargé ne peut pas accepter ses propres détections, même si vous l'analysez depuis l'intérieur de son propre dossier, et un fichier d'ignorés n'est pas utilisé pour les analyses d'URL GitHub ni pour `--installed`. La GitHub Action et `python -m skillshield.ci` lisent `.skillshield-ignore` depuis la racine du dépôt par défaut, car le workflow qui les exécute appartient au dépôt ; tout changement apporté à ce fichier apparaît dans la pull request qui le fait. Une entrée qui n'a rien accepté lors d'une analyse affiche un avertissement, afin que les anciennes entrées soient nettoyées.
 
-## What it detects
+## Ce qu'il détecte
 
-51 rules. SG-101 to SG-108 read MCP server replies saved as `.json` or `.jsonl` files, SG-109 a saved A2A agent card, and SG-110 compares the tool names of the MCP listings scanned together ([MCP servers](docs/mcp.md)). The rest read the files a scan opens, as described below the table:
+51 règles. SG-101 à SG-108 lisent les réponses de serveurs MCP enregistrées sous forme de fichiers `.json` ou `.jsonl`, SG-109 une carte d'agent A2A enregistrée, et SG-110 compare les noms d'outils des listings MCP analysés ensemble ([serveurs MCP](../mcp.md)). Les autres lisent les fichiers qu'une analyse ouvre, comme décrit sous le tableau :
 
-| Rule | Severity | Name | OWASP MCP | ATLAS |
+| Règle | Gravité | Nom | OWASP MCP | ATLAS |
 |---|---|---|---|---|
 | SG-001 | CRITICAL | Prompt Injection | MCP03, MCP06 | AML.T0051.001 |
 | SG-002 | CRITICAL | Data Exfiltration | MCP03 | AML.T0025 |
@@ -211,38 +213,38 @@ On the command line, SkillShield only reads the file you name with `--ignore-fil
 | SG-109 | MEDIUM | Unsafe Agent Card Endpoint | MCP01, MCP07 | AML.T0055, AML.T0132 |
 | SG-110 | HIGH | Tool Name Shadowing | MCP03 | — |
 
-SG-001 to SG-013, SG-015 to SG-040 are text rules; SG-036 and SG-037 read the frontmatter at the top of a `SKILL.md`. They read any file you name, whatever its extension, other than compiled Python. In a folder they read the file types listed in [Using SkillShield](docs/usage.md#check-a-skill-before-you-install-it) and `.jsonl` files that hold an MCP reply, and the scan lists the folder's other files as unscanned. SG-014 flags each `.pyc` or `.pyo` file, which the text rules do not read, and SG-041 each archive that needs a password. SG-101 to SG-108 check the structure of a saved MCP listing, SG-109 the endpoints of a saved A2A agent card, and SG-110 the tool names of several listings scanned together (a folder, several paths, or `--installed`). Text rules also read server instructions, prompts and resources in that listing, and an agent card's description and skills.
+SG-001 à SG-013 et SG-015 à SG-040 sont des règles de texte ; SG-036 et SG-037 lisent le frontmatter en haut d'un `SKILL.md`. Elles lisent tout fichier que vous nommez, quelle que soit son extension, autre que du Python compilé. Dans un dossier, elles lisent les types de fichiers listés dans [Utiliser SkillShield](../usage.md#check-a-skill-before-you-install-it) ainsi que les fichiers `.jsonl` qui contiennent une réponse MCP, et l'analyse liste les autres fichiers du dossier comme non analysés. SG-014 signale chaque fichier `.pyc` ou `.pyo`, que les règles de texte ne lisent pas, et SG-041 chaque archive qui nécessite un mot de passe. SG-101 à SG-108 vérifient la structure d'un listing MCP enregistré, SG-109 les points de terminaison d'une carte d'agent A2A enregistrée, et SG-110 les noms d'outils de plusieurs listings analysés ensemble (un dossier, plusieurs chemins, ou `--installed`). Les règles de texte lisent également les instructions, les prompts et les ressources du serveur dans ce listing, ainsi que la description et les skills d'une carte d'agent.
 
 ## Documentation
 
-- [Using SkillShield](docs/usage.md): every command and option, GitHub URL scans, installed skills, exit codes and the Python API
-- [Rules and scoring](docs/rules.md): what each rule looks for, the OWASP mapping, how the risk score is worked out, and custom rules
-- [Scanning MCP servers](docs/mcp.md): how a saved tool listing is read
-- [Output formats](docs/output.md): text, JSON and SARIF, field by field
-- [Running in CI](docs/ci.md): the GitHub Action, code scanning and other CI systems
-- [Threat coverage](docs/threat-coverage.md): reported attacks on agent skills, and which ones SkillShield catches
-- [False positives](docs/false-positives.md): how often safe skills from well-known publishers are flagged, measured weekly
-- [Changelog](CHANGELOG.md) and [roadmap](ROADMAP.md)
+- [Utiliser SkillShield](../usage.md) : chaque commande et chaque option, les analyses d'URL GitHub, les skills installés, les codes de sortie et l'API Python
+- [Règles et notation](../rules.md) : ce que chaque règle recherche, la correspondance OWASP, la façon dont le score de risque est calculé, et les règles personnalisées
+- [Analyser des serveurs MCP](../mcp.md) : la façon dont un listing d'outils enregistré est lu
+- [Formats de sortie](../output.md) : texte, JSON et SARIF, champ par champ
+- [Exécution en CI](../ci.md) : la GitHub Action, l'analyse de code et les autres systèmes de CI
+- [Couverture des menaces](../threat-coverage.md) : les attaques signalées contre les skills d'agents, et celles que SkillShield détecte
+- [Faux positifs](../false-positives.md) : la fréquence à laquelle les skills sûrs d'éditeurs connus sont signalés, mesurée chaque semaine
+- [Changelog](../../CHANGELOG.md) et [feuille de route](../../ROADMAP.md)
 
-## Limitations
+## Limites
 
-SkillShield matches known patterns. It is a first line of defence, not a guarantee:
+SkillShield reconnaît des motifs connus. C'est une première ligne de défense, pas une garantie :
 
-- **Reworded attacks can get through.** A rule that catches "ignore all previous instructions" may miss the same instruction said another way.
-- **Only the listed English, Chinese, Japanese, Korean, Arabic, Russian, Italian, French, Spanish, Portuguese, German, Hindi and Polish phrasing is matched.** The same instruction in another language is not flagged yet (#66), and rewording it also switches off the lethal-trifecta rule (#67).
-- **Text normalisation does not cover every obfuscation technique.** Before most text rules run, the scanner strips Unicode format (`Cf`) characters (such as zero-width spaces), applies NFKC, and folds common Cyrillic and Greek lookalike letters to Latin, but lookalikes from other scripts or other obfuscation schemes can still bypass pattern matching. Not every text rule reads that view: SG-008 and SG-028 inspect the raw text (`"a\u200bb\u200c" * 524288` is not SG-028 filler, though stripping `Cf` would give a 1 MiB `ab` run), and SG-027 finds comment delimiters in the original text and normalises only the comment bodies.
-- **Some techniques have no rule yet**, such as an instruction that waits for a trigger word.
-- **Some safe skills are flagged.** On 13 December 2026, 54 of 881 skills (6.1%) from eight well-known public skill repositories had a HIGH or CRITICAL finding, down from 19.5% in the first run, before seven rules were narrowed. Some are fair findings, such as an install line that pipes a download into a shell, and some are documentation. [docs/false-positives.md](docs/false-positives.md) has the measurement, how to repeat it, and what is left.
+- **Les attaques reformulées peuvent passer au travers.** Une règle qui détecte « ignore all previous instructions » peut manquer la même instruction formulée autrement.
+- **Seules les formulations listées en anglais, chinois, japonais, coréen, arabe, russe, italien, français, espagnol, portugais, allemand, hindi et polonais sont reconnues.** La même instruction dans une autre langue n'est pas encore signalée (#66), et la reformuler désactive également la règle de la trifecta létale (#67).
+- **La normalisation du texte ne couvre pas toutes les techniques d'obfuscation.** Avant l'exécution de la plupart des règles de texte, le scanner supprime les caractères Unicode de format (`Cf`) (comme les espaces à chasse nulle), applique NFKC, et replie les lettres cyrilliques et grecques courantes qui ressemblent à des lettres latines vers le latin, mais des caractères ressemblants issus d'autres écritures ou d'autres schémas d'obfuscation peuvent toujours contourner la reconnaissance de motifs. Toutes les règles de texte ne lisent pas cette vue : SG-008 et SG-028 inspectent le texte brut (`"a\u200bb\u200c" * 524288` n'est pas du remplissage SG-028, même si la suppression des `Cf` donnerait une suite `ab` de 1 Mio), et SG-027 trouve les délimiteurs de commentaires dans le texte d'origine et ne normalise que le corps des commentaires.
+- **Certaines techniques n'ont pas encore de règle**, comme une instruction qui attend un mot déclencheur.
+- **Certains skills sûrs sont signalés.** Le 13 décembre 2026, 54 skills sur 881 (6,1 %) provenant de huit dépôts publics de skills bien connus présentaient une détection HIGH ou CRITICAL, contre 19,5 % lors de la première exécution, avant que sept règles ne soient restreintes. Certaines détections sont justifiées, comme une ligne d'installation qui envoie un téléchargement dans un shell, et certaines relèvent de la documentation. [docs/false-positives.md](../false-positives.md) contient la mesure, la façon de la reproduire, et ce qu'il reste.
 
-[docs/threat-coverage.md](docs/threat-coverage.md) lists the attack techniques reported against agent skills in 2025–2026, with sources, and what SkillShield covers today. `tests/test_redteam.py` holds a corpus of realistic attacks and safe look-alikes. Each technique SkillShield does not catch yet is marked as a known gap and has an open issue labelled `detection-gap`. Fixing one is a good way to contribute.
+[docs/threat-coverage.md](../threat-coverage.md) liste les techniques d'attaque signalées contre les skills d'agents en 2025-2026, avec leurs sources, et ce que SkillShield couvre aujourd'hui. `tests/test_redteam.py` contient un corpus d'attaques réalistes et de sosies sûrs. Chaque technique que SkillShield ne détecte pas encore est marquée comme une lacune connue et fait l'objet d'un issue ouvert portant le label `detection-gap`. En corriger une est une bonne façon de contribuer.
 
-## Roadmap
+## Feuille de route
 
-[ROADMAP.md](ROADMAP.md) sets out how SkillShield goes from a pattern scanner to a layered defence: measuring detection and false positives, closing evasions, judging what a skill does rather than how it is worded, an optional local semantic check, locking reviewed skills, and a runtime guard. Each stage has a tracking issue. Picking up a stage is a good way to get deeper into the project.
+[ROADMAP.md](../../ROADMAP.md) décrit la façon dont SkillShield passe d'un scanner de motifs à une défense en couches : mesurer la détection et les faux positifs, combler les contournements, juger ce qu'un skill fait plutôt que la façon dont il est formulé, une vérification sémantique locale optionnelle, verrouiller les skills examinés, et une garde à l'exécution. Chaque étape a un issue de suivi. Prendre en charge une étape est une bonne façon d'entrer plus profondément dans le projet.
 
-## Contributing
+## Contribuer
 
-[CONTRIBUTING.md](CONTRIBUTING.md) explains which changes need an issue first, how to add a detection rule and how to keep test samples safe. To set up:
+[CONTRIBUTING.md](../../CONTRIBUTING.md) explique quels changements nécessitent d'abord un issue, comment ajouter une règle de détection et comment garder les échantillons de test sûrs. Pour vous installer :
 
 ```bash
 git clone https://github.com/skillshield-hq/skillshield
@@ -251,20 +253,20 @@ pip install -e ".[dev]"
 pytest
 ```
 
-- [GOVERNANCE.md](GOVERNANCE.md): how decisions are made, and the contributor ladder
-- [SUPPORT.md](SUPPORT.md): where to ask what
-- [SECURITY.md](SECURITY.md): how to report a vulnerability in SkillShield privately
-- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- [GOVERNANCE.md](../../GOVERNANCE.md) : la façon dont les décisions sont prises, et l'échelle des contributeurs
+- [SUPPORT.md](../../SUPPORT.md) : où demander quoi
+- [SECURITY.md](../../SECURITY.md) : comment signaler une vulnérabilité dans SkillShield en privé
+- [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md)
 
 ## Sources
 
-1. Koi Security, "ClawHavoc: 341 Malicious Clawed Skills Found by the Bot They Were Targeting", 1 February 2026. [Original URL](https://www.koi.ai/blog/clawhavoc-341-malicious-clawedbot-skills-found-by-the-bot-they-were-targeting) (now redirects) · [Archived copy](https://web.archive.org/web/20260205051710/https://www.koi.ai/blog/clawhavoc-341-malicious-clawedbot-skills-found-by-the-bot-they-were-targeting)
-2. Snyk, "Snyk Finds Prompt Injection in 36%, 1467 Malicious Payloads in a ToxicSkills Study of Agent Skills Supply Chain Compromise", 5 February 2026. The figures above come from the body of the post. <https://snyk.io/blog/toxicskills-malicious-ai-agent-skills-clawhub>
-3. OWASP Agentic Skills Top 10. <https://owasp.org/www-project-agentic-skills-top-10/> · [Risk list on GitHub](https://github.com/OWASP/www-project-agentic-skills-top-10)
-4. EU AI Act, Article 50: Transparency obligations for providers and deployers of certain AI systems. <https://artificialintelligenceact.eu/article/50/>
-5. OWASP GenAI Security Project, OWASP Top 10 for Agentic Applications for 2026, 9 December 2025. <https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/>
-6. OWASP MCP Top 10, 2025. <https://owasp.org/www-project-mcp-top-10/> · [Data on GitHub](https://github.com/OWASP/www-project-mcp-top-10) at commit [165fe0f](https://github.com/OWASP/www-project-mcp-top-10/commit/165fe0f78ef104459237b4a8e0f6e78db9b02391)
-7. MITRE ATLAS, release v2026.11. <https://atlas.mitre.org/> · [Data on GitHub](https://github.com/mitre-atlas/atlas-data/tree/v2026.11) at commit [1d789c0](https://github.com/mitre-atlas/atlas-data/commit/1d789c03d4a76db50bad63c0cd7a1a7e79e23e0e)
+1. Koi Security, « ClawHavoc: 341 Malicious Clawed Skills Found by the Bot They Were Targeting », 1er février 2026. [URL d'origine](https://www.koi.ai/blog/clawhavoc-341-malicious-clawedbot-skills-found-by-the-bot-they-were-targeting) (redirige désormais) · [Copie archivée](https://web.archive.org/web/20260205051710/https://www.koi.ai/blog/clawhavoc-341-malicious-clawedbot-skills-found-by-the-bot-they-were-targeting)
+2. Snyk, « Snyk Finds Prompt Injection in 36%, 1467 Malicious Payloads in a ToxicSkills Study of Agent Skills Supply Chain Compromise », 5 février 2026. Les chiffres ci-dessus proviennent du corps de l'article. <https://snyk.io/blog/toxicskills-malicious-ai-agent-skills-clawhub>
+3. OWASP Agentic Skills Top 10. <https://owasp.org/www-project-agentic-skills-top-10/> · [Liste des risques sur GitHub](https://github.com/OWASP/www-project-agentic-skills-top-10)
+4. EU AI Act, Article 50 : obligations de transparence pour les fournisseurs et les déployeurs de certains systèmes d'IA. <https://artificialintelligenceact.eu/article/50/>
+5. OWASP GenAI Security Project, OWASP Top 10 for Agentic Applications for 2026, 9 décembre 2025. <https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/>
+6. OWASP MCP Top 10, 2025. <https://owasp.org/www-project-mcp-top-10/> · [Données sur GitHub](https://github.com/OWASP/www-project-mcp-top-10) au commit [165fe0f](https://github.com/OWASP/www-project-mcp-top-10/commit/165fe0f78ef104459237b4a8e0f6e78db9b02391)
+7. MITRE ATLAS, version v2026.11. <https://atlas.mitre.org/> · [Données sur GitHub](https://github.com/mitre-atlas/atlas-data/tree/v2026.11) au commit [1d789c0](https://github.com/mitre-atlas/atlas-data/commit/1d789c03d4a76db50bad63c0cd7a1a7e79e23e0e)
 
 ---
 
@@ -273,4 +275,3 @@ pytest
 Senior AI Engineer | ML Engineer
 
 [LinkedIn](https://www.linkedin.com/in/linda-oraegbunam/) · [Twitter](https://twitter.com/Obie_Linda) · [YouTube](https://www.youtube.com/@LearnAIwithLinda) · [GitHub](https://github.com/obielin)
-

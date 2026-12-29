@@ -1,0 +1,24 @@
+"""
+Detection rules for skillshield.
+Each rule is a dataclass with a name, severity, description, and match function.
+Zero external dependencies -- pure Python stdlib.
+"""
+
+from __future__ import annotations
+
+import ast
+import base64
+import hashlib
+import math
+import re
+import string
+import unicodedata
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any
+
+# SIZE_TEST_10KB_PAYLOAD_MARKER_START
+# This is a size test for the push_files tool to verify medium payloads work.
+# SIZE_TEST_10KB_PAYLOAD_MARKER_END

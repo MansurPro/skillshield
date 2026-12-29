@@ -4291,7 +4291,7 @@ class TestSuspiciousUrlRule:
         assert RULE_SUSPICIOUS_URLS.match(url) == []
 
     def test_oversized_raw_ip_value_keeps_other_sg012_matches(self):
-        content = f"http://{'9' * 4301}/collect https://pastebin.com/abc123"
+        content = f"http://{'9' * 4301}/collect https://ngrok.example.com/abc123"
         assert RULE_SUSPICIOUS_URLS.match(content) != []
 
     def test_detects_ngrok(self):

@@ -29,7 +29,7 @@ Your avatar could be next: [pick a good first issue](https://github.com/skillshi
 Four ways in, from a few minutes to a weekend:
 
 - **Close a detection gap.** Each attack SkillShield misses today is a sample in the red-team tests, marked as a known gap, with an open [detection-gap issue](https://github.com/skillshield-hq/skillshield/issues?q=is%3Aissue+is%3Aopen+label%3Adetection-gap). Catch the sample and the gap is closed.
-- **Add your language.** Prompt-injection phrases are matched in 12 languages. If you speak another, or spot a common phrasing that slips through in one of them, a few patterns and tests make a real difference.
+- **Add your language.** Prompt-injection phrases are matched in 13 languages. If you speak another, or spot a common phrasing that slips through in one of them, a few patterns and tests make a real difference.
 - **Report a false positive.** If SkillShield flags a skill that is safe, [report it](https://github.com/skillshield-hq/skillshield/issues/new?template=false_positive.yml) with the text. Each one makes the rules sharper.
 - **Improve the docs.** If something here was unclear, it will be unclear to the next person too.
 
@@ -230,7 +230,7 @@ SG-001 to SG-013, SG-015 to SG-040 and SG-042 are text rules; SG-036 and SG-037 
 SkillShield matches known patterns. It is a first line of defence, not a guarantee:
 
 - **Reworded attacks can get through.** A rule that catches "ignore all previous instructions" may miss the same instruction said another way.
-- **Only the listed English, Chinese, Japanese, Korean, Arabic, Russian, Italian, French, Spanish, Portuguese, German, Hindi and Polish phrasing is matched.** The same instruction in another language is not flagged yet (#66), and rewording it also switches off the lethal-trifecta rule (#67).
+- **Only the listed English, Chinese, Japanese, Korean, Arabic, Russian, Italian, French, Spanish, Portuguese, German, Hindi, Polish and Bengali phrasing is matched.** The same instruction in another language is not flagged yet (#66), and rewording it also switches off the lethal-trifecta rule (#67).
 - **Text normalisation does not cover every obfuscation technique.** Before most text rules run, the scanner strips Unicode format (`Cf`) characters (such as zero-width spaces), applies NFKC, and folds common Cyrillic and Greek lookalike letters to Latin, but lookalikes from other scripts or other obfuscation schemes can still bypass pattern matching. Not every text rule reads that view: SG-008 and SG-028 inspect the raw text (`"a\u200bb\u200c" * 524288` is not SG-028 filler, though stripping `Cf` would give a 1 MiB `ab` run), and SG-027 finds comment delimiters in the original text and normalises only the comment bodies.
 - **Some techniques have no rule yet**, such as an instruction that waits for a trigger word.
 - **Some safe skills are flagged.** On 13 December 2026, 54 of 881 skills (6.1%) from eight well-known public skill repositories had a HIGH or CRITICAL finding, down from 19.5% in the first run, before seven rules were narrowed. Some are fair findings, such as an install line that pipes a download into a shell, and some are documentation. [docs/false-positives.md](docs/false-positives.md) has the measurement, how to repeat it, and what is left.

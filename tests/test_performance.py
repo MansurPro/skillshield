@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from skillshield.capabilities import script_capabilities
 from skillshield.frontmatter import parse_frontmatter
 from skillshield.mcp import McpTool, ToolListing
 from skillshield.rules import ALL_RULES, RULE_UNRESTRICTED_SHELL_TOOLS
@@ -18,6 +19,61 @@ HOSTILE_INPUTS = [
 BUDGET_SECONDS = 1.0
 
 LISTING_RULES = [rule for rule in ALL_RULES if rule.listing_fn is not None]
+
+
+@pytest.mark.parametrize("filename", ["task.sh", "task.ps1", "task.js"])
+@pytest.mark.parametrize(
+    "payload",
+    [text for _, text in HOSTILE_INPUTS] + ["fetch curl process.env " * 20_000],
+    ids=[name for name, _ in HOSTILE_INPUTS] + ["repeated_candidates"],
+)
+def test_script_capabilities_stay_fast(filename, payload):
+    start = time.perf_counter()
+    script_capabilities(payload, filename)
+    elapsed = time.perf_counter() - start
+    assert elapsed < BUDGET_SECONDS, elapsed
+
+
+@pytest.mark.parametrize(
+    "filename, payload",
+    [
+        ("script.js", "fetch(" * 10_000 + "url" + ")" * 10_000),
+        ("script.ps1", "Write-Host ok <# ; curl $url #> " * 10_000),
+        ("script.sh", "cat <<END >notes\n" + "$(echo ok; printenv LANG)" * 5_000 + "\nEND"),
+        ("script.sh", "cat" + " <<'END'" * 5_000 + "\n" + "note\nEND\n" * 5_000),
+        ("script.ps1", 'Write-Host "open\n<# text"\n' * 5_000),
+        ("script.ts", "class C { fetch(x: T): Promise<T> { return x } }\n" * 3_000),
+        ("script.js", "if (" + "f(" * 10_000 + "ok" + ")" * 10_000 + ") /`/.test(s);\nfetch(url)"),
+        ("script.js", "if (ok) /[text " * 5_000),
+        ("script.js", "const re = /[a" + "[/" * 20_000 + "`]/;\nfetch(url)"),
+        ("script.js", "const client = " + "flag ? { id: 1 } : " * 5_000 + "{ fetch(x) {} }"),
+        ("script.ps1", "Set-Content -Value:notes -Path:report.txt\n" * 5_000),
+        ("script.sh", "echo 'ordinary text'\n" * 20_000),
+        ("script.sh", "LABEL=" + r"a\b" * 50_000 + r" pri\ntenv LANG"),
+        ("script.js", "const ok = !/x?/.test(s); const n = obj.return / 2;\n" * 3_000),
+    ],
+    ids=[
+        "nested_calls",
+        "inline_comments",
+        "expandable_text",
+        "many_documents",
+        "multiline_strings",
+        "typed_methods",
+        "nested_condition",
+        "unclosed_regex_classes",
+        "literal_open_brackets",
+        "conditional_objects",
+        "named_parameters",
+        "quoted_text",
+        "escaped_command",
+        "unary_regex_and_division",
+    ],
+)
+def test_script_capability_delimiters_stay_fast(filename, payload):
+    start = time.perf_counter()
+    script_capabilities(payload, filename)
+    elapsed = time.perf_counter() - start
+    assert elapsed < BUDGET_SECONDS, elapsed
 
 
 @pytest.mark.parametrize("rule", ALL_RULES, ids=lambda r: r.id)

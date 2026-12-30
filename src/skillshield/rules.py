@@ -3191,12 +3191,15 @@ def _stage_replaces_download(segment: str) -> bool:
     return tokens[i].rsplit("/", 1)[-1].lower() in _STAGES_THAT_REPLACE_INPUT
 
 
-def _split_commands(line: str) -> list[list[tuple[str, str]]]:
+def _split_commands(
+    line: str, *, script: bool = False, powershell: bool = False
+) -> list[list[tuple[str, str]]]:
     """Cut a line into commands and their pipeline stages, reading quotes as a shell does.
 
     Commands end at an unquoted ; && or ||, stages at an unquoted |. Each stage comes back
     twice: as written, and with the quoted text left out, so that a word inside quotes is not
-    taken for a command. A " #" after a download command starts a comment that is left out.
+    taken for a command. In a script a # at the start of a word starts a comment. In prose
+    only a " #" after a download command does.
     Single quotes run nothing; a double-quoted string keeps its text only when it holds a command
     substitution ($(...) or a backtick).
     """
@@ -3212,6 +3215,18 @@ def _split_commands(line: str) -> list[list[tuple[str, str]]]:
     i, n = 0, len(line)
     while i < n:
         ch = line[i]
+        if (
+            script
+            and quote != "'"
+            and ((ch == "$" and line.startswith("$(", i)) or (ch == "`" and not powershell))
+        ):
+            # A separator inside a substitution belongs to the inner command.
+            # The script reader chooses how many levels of commands to inspect.
+            end = _substitution_end(line, i)
+            written.append(line[i:end])
+            (quoted if quote else outside).append(line[i:end])
+            i = end
+            continue
         if quote:
             written.append(ch)
             if ch == "\\" and quote == '"' and i + 1 < n:
@@ -3241,7 +3256,14 @@ def _split_commands(line: str) -> list[list[tuple[str, str]]]:
             written.append(ch)
             i += 1
             continue
-        if ch == "#" and i > 0 and line[i - 1].isspace() and i != escaped_end and download_end <= i:
+        if (
+            ch == "#"
+            and i != escaped_end
+            and (
+                (script and (not written or line[i - 1].isspace()))
+                or (i > 0 and line[i - 1].isspace() and download_end <= i)
+            )
+        ):
             # An unquoted # after a space, after a download command, starts a comment: what follows
             # runs nothing. An escaped space (`X:\ #tag`) is part of the word, and a # before any
             # download is read as prose ("Install #1: run curl ... | bash"), so both are scanned on.
@@ -3311,10 +3333,14 @@ def _substitution_end(text: str, start: int) -> int:
     return len(text)
 
 
-def _substitutions(text: str) -> list[str]:
-    """The bodies of the top-level $(...) and `...` substitutions in text."""
+def _substitutions(text: str, *, powershell: bool = False, here_doc: bool = False) -> list[str]:
+    """Read top-level substitutions. In an expandable document, quotes are literal.
+
+    A PowerShell backtick escapes a character instead of opening a command.
+    """
     bodies: list[str] = []
     i, quote = 0, ""
+    escape = "`" if powershell else "\\"
     while i < len(text):
         ch = text[i]
         if quote == "'":
@@ -3322,18 +3348,19 @@ def _substitutions(text: str) -> list[str]:
                 quote = ""
             i += 1
             continue
-        if ch == "\\":
+        if ch == escape:
             i += 2
             continue
-        if ch == "'" and not quote:
+        if not here_doc and ch == "'" and not quote:
             quote = "'"
-        elif ch == '"':
+        elif not here_doc and ch == '"':
             quote = "" if quote == '"' else '"'
         elif ch == "`" or (ch == "$" and i + 1 < len(text) and text[i + 1] == "("):
             end = _substitution_end(text, i)
             open_len = 1 if ch == "`" else 2
             close_len = 1 if end <= len(text) and text[end - 1 : end] in ("`", ")") else 0
-            bodies.append(text[i + open_len : end - close_len])
+            if not here_doc or close_len:
+                bodies.append(text[i + open_len : end - close_len])
             i = end
             continue
         i += 1

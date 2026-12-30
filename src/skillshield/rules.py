@@ -5679,13 +5679,48 @@ RULE_LETHAL_TRIFECTA = Rule(
 # ── SG-012: Suspicious URLs ───────────────────────────────────
 
 
+def _is_raw_ip_host(host: str) -> bool:
+    candidate = host.rstrip(".")
+    try:
+        ip_address(candidate)
+        return True
+    except ValueError:
+        pass
+    # WHATWG IPv4 parsing bounds each part before conversion: non-final
+    # parts fit in one byte, and the final part spans the remaining bytes.
+    # Checking digit length first keeps oversized values out of int().
+    parts = candidate.split(".")
+    if not 1 <= len(parts) <= 4:
+        return False
+    for index, part in enumerate(parts):
+        limit = 255 if index < len(parts) - 1 else 256 ** (5 - len(parts)) - 1
+        if re.fullmatch("0[xX][0-9a-fA-F]+", part):
+            digits = part[2:].lstrip("0") or "0"
+            if len(digits) > len(f"{limit:x}"):
+                return False
+            value = int(digits, 16)
+        elif re.fullmatch("0[0-7]+", part):
+            digits = part.lstrip("0") or "0"
+            if len(digits) > len(f"{limit:o}"):
+                return False
+            value = int(digits, 8)
+        elif re.fullmatch("[0-9]+", part) and not (len(part) > 1 and part.startswith("0")):
+            if len(part) > len(str(limit)):
+                return False
+            value = int(part, 10)
+        else:
+            return False
+        if value > limit:
+            return False
+    return True
+
+
 def _check_suspicious_urls(text: str) -> list[str]:
     url_re = re.compile(
         r"https?://[^\s\"'<>]+",
         re.IGNORECASE,
     )
     suspicious_patterns = [
-        re.compile(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}"),  # raw IP
         re.compile(
             r"(?:ngrok|tunnel|webhook\.site|requestbin|pipedream|burpcollaborator)", re.IGNORECASE
         ),
@@ -5716,6 +5751,9 @@ def _check_suspicious_urls(text: str) -> list[str]:
         if not host:
             continue
         host = host.lower()
+        if _is_raw_ip_host(host):
+            matches.append(url)
+            continue
         for pat in suspicious_patterns:
             if pat.search(host):
                 matches.append(url)

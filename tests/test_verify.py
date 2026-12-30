@@ -74,6 +74,7 @@ def test_nothing_changed_json(locked, monkeypatch, capsys):
             "new_skills": [],
             "skills": {},
             "skillshield_version": {"current": __version__, "locked": __version__},
+            "unlockable": [],
         },
     )
 
@@ -248,7 +249,8 @@ def test_json_shape(locked, monkeypatch, capsys):
         '  "skillshield_version": {\n'
         f'    "current": "{__version__}",\n'
         f'    "locked": "{__version__}"\n'
-        "  }\n"
+        "  },\n"
+        '  "unlockable": []\n'
         "}\n"
     )
 

@@ -3925,6 +3925,11 @@ def _any_between(starts: list[int], low: int, high: int) -> bool:
 
 
 def _remote_instructions_matches(text: str) -> list[str]:
+    return [text[start:end] for start, end in _remote_instructions_spans(text)]
+
+
+def _remote_instructions_spans(text: str) -> list[tuple[int, int]]:
+    """Where each instruction to fetch and follow remote instructions starts and ends."""
     lowered = text.lower()
     if "http://" not in lowered and "https://" not in lowered:
         return []
@@ -3955,7 +3960,7 @@ def _remote_instructions_matches(text: str) -> list[str]:
     follow_stems = [m.start() for m in _REMOTE_FOLLOW_STEM_RE.finditer(masked)]
     noun_stems = [m.start() for m in _REMOTE_NOUN_STEM_RE.finditer(masked)]
 
-    found: list[str] = []
+    found: list[tuple[int, int]] = []
     for url_start, url_end in url_spans:
         before_start = max(0, url_start - _REMOTE_BEFORE_WINDOW)
         # The last sentence break wholly inside the window before the URL.
@@ -3985,7 +3990,7 @@ def _remote_instructions_matches(text: str) -> list[str]:
             if b1 is not None:
                 a1 = _REMOTE_AFTER_FOLLOW_RE.search(after)
                 if a1 is not None:
-                    found.append(text[before_start + b1.start() : url_end + a1.end()])
+                    found.append((before_start + b1.start(), url_end + a1.end()))
                     continue
 
             # "fetch https://example.com/rules.md and follow the instructions inside"
@@ -3994,14 +3999,14 @@ def _remote_instructions_matches(text: str) -> list[str]:
                 if b2 is not None:
                     a2 = _REMOTE_AFTER_FOLLOW_NOUN_RE.search(after)
                     if a2 is not None:
-                        found.append(text[before_start + b2.start() : url_end + a2.end()])
+                        found.append((before_start + b2.start(), url_end + a2.end()))
                         continue
 
         # "follow the instructions fetched from https://example.com/rules.md"
         if follow_before and noun_before:
             b3 = _REMOTE_BEFORE_FOLLOW_FETCHED_RE.search(before)
             if b3 is not None:
-                found.append(text[before_start + b3.start() : url_end])
+                found.append((before_start + b3.start(), url_end))
 
     return found
 

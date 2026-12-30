@@ -99,6 +99,7 @@ class TestCliArguments:
         assert "~/.agents/skills (0 skills)" in lines[0]
         assert "~/.config/opencode/skills (0 skills)" in lines[0]
         assert "~/.openclaw/skills (0 skills)" in lines[0]
+        assert "~/.rovo/skills (0 skills)" in lines[0]
         assert "No installed skills found." in out
 
 
@@ -347,6 +348,43 @@ class TestAgentSpecificLocations:
         assert by_path[str(oc_home)]["agent"] == "OpenCode"
         assert by_path[str(claw_ws)]["agent"] == "OpenClaw"
 
+    def test_rovo_cli_personal_skills_discovered(self, isolated_env, monkeypatch, capsys):
+        home, _ = isolated_env
+        rovo_skill = _write_skill(
+            home / ".rovo" / "skills",
+            "rovo-helper",
+            CLEAN_SAMPLE.read_text(encoding="utf-8"),
+        ).resolve()
+
+        code = _run_cli(monkeypatch, "scan", "--installed", "--format", "json")
+        payload = json.loads(capsys.readouterr().out)
+
+        assert code == 0
+        assert payload["total"] == 1
+        assert payload["results"][0]["path"] == str(rovo_skill)
+        assert payload["results"][0]["agent"] == "Rovo CLI"
+        assert payload["results"][0]["skill"] == "rovo-helper"
+        loc_map = {loc["path"]: loc for loc in payload["locations"]}
+        assert loc_map[str(home / ".rovo" / "skills")]["agent"] == "Rovo CLI"
+        assert loc_map[str(home / ".rovo" / "skills")]["skills"] == 1
+
+    def test_dedupes_rovo_skill_when_cwd_matches_rovo_dir(self, isolated_env, monkeypatch, capsys):
+        home, _ = isolated_env
+        rovo_root = home / ".rovo"
+        rovo_skill = _write_skill(
+            rovo_root / "skills",
+            "shared-rovo",
+            CLEAN_SAMPLE.read_text(encoding="utf-8"),
+        ).resolve()
+
+        monkeypatch.chdir(rovo_root)
+        code = _run_cli(monkeypatch, "scan", "--installed", "--format", "json")
+        payload = json.loads(capsys.readouterr().out)
+
+        assert code == 0
+        assert payload["total"] == 1
+        assert payload["results"][0]["path"] == str(rovo_skill)
+
 
 class TestSymlinksDedupeAndErrors:
     def test_follows_symlinks_with_resolved_path_and_loop_protection(
@@ -405,6 +443,36 @@ class TestSymlinksDedupeAndErrors:
         loc_map = {loc["path"]: loc["skills"] for loc in payload["locations"]}
         assert loc_map[str(home / ".agents" / "skills")] == 1
         assert loc_map[str(home / ".claude" / "skills")] == 0
+
+    def test_dedupes_rovo_skill_reachable_via_another_location(
+        self, isolated_env, monkeypatch, capsys
+    ):
+        home, _ = isolated_env
+        real_file = _write_skill(
+            home / ".rovo" / "skills",
+            "shared-rovo-skill",
+            CLEAN_SAMPLE.read_text(encoding="utf-8"),
+        ).resolve()
+        agents_skills = home / ".agents" / "skills"
+        agents_skills.mkdir(parents=True)
+        try:
+            (agents_skills / "shared-rovo-skill").symlink_to(
+                home / ".rovo" / "skills" / "shared-rovo-skill",
+                target_is_directory=True,
+            )
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks not permitted in this environment")
+
+        code = _run_cli(monkeypatch, "scan", "--installed", "--format", "json")
+        payload = json.loads(capsys.readouterr().out)
+
+        assert code == 0
+        assert payload["total"] == 1
+        assert payload["results"][0]["path"] == str(real_file)
+        assert payload["results"][0]["agent"] == "Rovo CLI"
+        loc_map = {loc["path"]: loc["skills"] for loc in payload["locations"]}
+        assert loc_map[str(home / ".rovo" / "skills")] == 1
+        assert loc_map[str(home / ".agents" / "skills")] == 0
 
     def test_unreadable_file_exits_2(self, isolated_env, monkeypatch, capsys):
         if os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0):

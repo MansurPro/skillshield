@@ -667,12 +667,14 @@ def cmd_lock(args) -> int:
     from skillshield.lock import (
         LockError,
         build_lock,
+        build_server_lock,
         build_tool_lock,
         diff_lock_domains,
         find_skills,
         read_lock,
         write_lock,
     )
+    from skillshield.mcp_config import is_config
 
     target = Path(args.target)
     lock_file = Path(args.output)
@@ -687,9 +689,9 @@ def cmd_lock(args) -> int:
             return 2
         if stat.S_ISREG(target_mode) and not args.folder:
             if lock_file.exists() and target.samefile(lock_file):
-                raise LockError("the lock file must not overwrite the tool listing")
+                raise LockError("the lock file must not overwrite the file it locks")
             if lock_file.exists():
-                # A tool lock replaces its file, so it must not replace a lock of skills
+                # A tool or server lock replaces its file, so it must not replace a lock of skills
                 # (the default skillshield.lock) that the user did not name.
                 try:
                     existing = read_lock(lock_file)
@@ -698,8 +700,13 @@ def cmd_lock(args) -> int:
                 if existing.get("skills"):
                     raise LockError(
                         f"{_shown(args.output)} holds locked skills; "
-                        "write the tool lock to its own file with -o, such as -o tools.lock"
+                        "write this lock to its own file with -o, such as -o tools.lock"
                     )
+            if is_config(target):
+                new_lock = build_server_lock(target)
+                write_lock(new_lock, lock_file)
+                print(f"Locked {len(new_lock['servers'])} MCP server(s) in {_shown(args.output)}")
+                return 0
             new_lock = build_tool_lock(target)
             write_lock(new_lock, lock_file)
             print(f"Locked {len(new_lock['tools'])} tool(s) in {_shown(args.output)}")
@@ -808,7 +815,36 @@ def _print_declared(declared: dict) -> None:
             print(f"    current: {new}")
 
 
+_SERVER_PARTS = {"args": "arguments", "url": "URL", "env": "environment variables"}
+
+
+def _print_servers(report: dict, lock_file: str) -> None:
+    for name, change in report["servers"].items():
+        parts = [_SERVER_PARTS.get(part, part) for part in change.get("parts", [])]
+        detail = f" ({', '.join(parts)})" if parts else ""
+        print(f"{change['severity']}  {change['change']} server {_shown(name)}{detail}")
+        if "packages" in change:
+            old, new = (
+                _shown(", ".join(change["packages"][side])) or "(none)"
+                for side in ("locked", "current")
+            )
+            print(f"  package  {old} -> {new}")
+        for part in ("env", "headers"):
+            if part in change:
+                old, new = (set(change[part][side]) for side in ("locked", "current"))
+                for kind, names in (("added", new - old), ("removed", old - new)):
+                    if names:
+                        print(f"  {part} {kind}  {', '.join(map(_shown, sorted(names)))}")
+    if report["changed"]:
+        print(f"Changed since {_shown(lock_file)}: {len(report['servers'])} MCP server(s)")
+    else:
+        print(f"No changes since {_shown(lock_file)}")
+
+
 def _print_verify(report: dict, lock_file: str) -> None:
+    if "servers" in report:
+        _print_servers(report, lock_file)
+        return
     if "tools" in report:
         for name, change in report["tools"].items():
             parts = ["input schema" if p == "inputSchema" else p for p in change.get("parts", [])]
@@ -1055,20 +1091,23 @@ Examples:
     # lock
     p_lock = sub.add_parser(
         "lock",
-        help="Record hashes for skills or a saved MCP tool listing",
+        help="Record hashes for skills, a saved MCP tool listing or an MCP client config",
         description=(
             "Record a SHA-256 hash of every file in each skill under TARGET, so later "
             "changes can be detected. A skill is a directory with a SKILL.md; if TARGET "
             "has one itself, TARGET is the skill. With --folder, TARGET is locked as one "
             "unit whether or not it holds a SKILL.md, such as an agent folder with only "
             "CLAUDE.md or AGENTS.md. For a saved MCP listing, record each tool name, "
-            "description and input schema by fingerprint. A skill that fetches its "
-            'instructions at run time is recorded with "lockable": false and a warning, '
-            "because they can change with no file changing."
+            "description and input schema by fingerprint. For an MCP client config such as "
+            ".mcp.json, record what each server runs or connects to, without its secrets. "
+            'A skill that fetches its instructions at run time is recorded with "lockable": '
+            "false and a warning, because they can change with no file changing."
         ),
     )
     p_lock.add_argument(
-        "target", help="A skill directory, a directory of skills or a saved MCP tool listing"
+        "target",
+        help="A skill directory, a directory of skills, a saved MCP tool listing or an MCP client "
+        "config",
     )
     p_lock.add_argument(
         "--output",
@@ -1094,9 +1133,10 @@ Examples:
     # verify
     p_verify = sub.add_parser(
         "verify",
-        help="Report files or MCP tools added, removed or changed since locking",
+        help="Report files, MCP tools or MCP servers added, removed or changed since locking",
         description=(
-            "Compare the skills or saved MCP tool listing at TARGET with the lock file. "
+            "Compare the skills, saved MCP tool listing or MCP client config at TARGET with "
+            "the lock file. "
             "Exits 0 when nothing changed, 1 when something did, and 2 when it cannot "
             "verify: the lock file is missing, unreadable or unsupported, or the target "
             "or a skill cannot be read. Skills that fetch their instructions at run time "
@@ -1104,7 +1144,9 @@ Examples:
         ),
     )
     p_verify.add_argument(
-        "target", help="A skill directory, a directory of skills or a saved MCP tool listing"
+        "target",
+        help="A skill directory, a directory of skills, a saved MCP tool listing or an MCP client "
+        "config",
     )
     p_verify.add_argument(
         "--lock",

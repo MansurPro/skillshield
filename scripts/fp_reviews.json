@@ -1,0 +1,291 @@
+{
+  "reviews": [
+    {
+      "path": "reference/node_mcp_server_v2.md",
+      "rationale": "The launch guidance contains a service-name placeholder rather than a concrete package. The proposed npx launcher lacks a version, but the eventual substituted package and invocation are not established.",
+      "rule_id": "SG-022",
+      "skill_id": "anthropics/skills/skills/mcp-builder",
+      "verdict": "unresolved"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The readiness scan directs execution of an npm GitHub source without a commit pin; the structured-output arguments do not constrain the downloaded revision.",
+      "rule_id": "SG-022",
+      "skill_id": "github/awesome-copilot/skills/acreadiness-assess",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The dry-run instructions use an unpinned npm GitHub source. Dry-run constrains the requested operation, not package acquisition or execution.",
+      "rule_id": "SG-022",
+      "skill_id": "github/awesome-copilot/skills/acreadiness-generate-instructions",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "Both the policy scan and CI example invoke the same GitHub source without a commit pin; neither policy settings nor failure thresholds pin the package.",
+      "rule_id": "SG-022",
+      "skill_id": "github/awesome-copilot/skills/acreadiness-policy",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The development guidance recommends pnpm dlx with an unversioned package; the project-name argument does not constrain the package version.",
+      "rule_id": "SG-022",
+      "skill_id": "github/awesome-copilot/skills/create-agentsmd",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/setup-troubleshooting.md",
+      "rationale": "The local MCP bridge configuration uses an unversioned npx package; a loopback destination does not pin the bridge package.",
+      "rule_id": "SG-022",
+      "skill_id": "github/awesome-copilot/skills/penpot-uiux-design",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The optional runner and fallback explicitly recommend pipx run without a package version; describing it as an installed-tool equivalent does not establish a fixed installed copy.",
+      "rule_id": "SG-022",
+      "skill_id": "github/awesome-copilot/skills/ruff-recursive-fix",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The MCP server configuration uses npx with automatic confirmation and an unversioned package; the stdio argument does not pin it.",
+      "rule_id": "SG-022",
+      "skill_id": "github/awesome-copilot/skills/transloadit-media-processing",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The alternative non-installation workflow uses uvx without a version; even the help operation can require package acquisition and execution.",
+      "rule_id": "SG-022",
+      "skill_id": "github/awesome-copilot/skills/vardoger-analyze",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The MCP configuration explicitly selects the mutable latest tag; its capability arguments do not pin the release.",
+      "rule_id": "SG-022",
+      "skill_id": "github/awesome-copilot/skills/web-design-reviewer",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The standalone MCP alternative invokes npx with automatic confirmation and no exact version; tenant consent does not establish package identity.",
+      "rule_id": "SG-022",
+      "skill_id": "github/awesome-copilot/skills/workiq-copilot",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The documented uvx usage invokes an unversioned package; model and output arguments do not constrain the executable release.",
+      "rule_id": "SG-022",
+      "skill_id": "huggingface/skills/skills/hf-mem",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "Both public and private dataset-upload examples use an unversioned npx package; the visibility option does not pin the executable.",
+      "rule_id": "SG-022",
+      "skill_id": "huggingface/skills/skills/huggingface-datasets",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/cli-setup.md",
+      "rationale": "The guide recommends the published latest-tag launch after approval and explicitly acknowledges that it is not reproducibly pinned; recording the resolved version afterward does not fix acquisition in advance.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/azure-observability/skills/connect-observability",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The file contains actionable unpinned ATK setup and provisioning instructions, but also a command cited in an explicit prohibition at line 56. Mixed actionable and non-actionable contexts cannot be separated by the file/rule review key.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/declarative-agent-developer",
+      "verdict": "unresolved"
+    },
+    {
+      "path": "references/api-plugins.md",
+      "rationale": "The API-plugin workflow prescribes an unversioned ATK runner for scaffolding and provisioning. Checklist, explanatory and single-call restrictions refer to that same recommended runner without an exact release.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/declarative-agent-developer",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/deployment.md",
+      "rationale": "The deployment reference uses an unversioned ATK runner for setup, provisioning, packaging, sharing, publishing and account diagnostics. Interactive and environment flags do not fix its release.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/declarative-agent-developer",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/editing-workflow.md",
+      "rationale": "The editing workflow mandates unpinned ATK execution, but lines 27 and 30 also cite commands as expressly prohibited behaviors. The file/rule group combines actionable and negative examples.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/declarative-agent-developer",
+      "verdict": "unresolved"
+    },
+    {
+      "path": "references/examples.md",
+      "rationale": "The examples prescribe the unversioned ATK runner for provisioning, sharing and packaging in target environments; no exact package version is supplied.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/declarative-agent-developer",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/localization.md",
+      "rationale": "The localization workflow and completion checklist require deployment through an unversioned ATK runner; localization requirements do not pin that package.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/declarative-agent-developer",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/mcp-plugin.md",
+      "rationale": "The reference mixes real unpinned scaffolding and deployment guidance with a command explicitly described as unsupported for MCP at line 11. The whole file/rule group is not uniformly actionable.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/declarative-agent-developer",
+      "verdict": "unresolved"
+    },
+    {
+      "path": "references/scaffolding-workflow.md",
+      "rationale": "The scaffolding guide includes legitimate unpinned setup and creation commands, but lines 23-26 explicitly list nonexistent forbidden subcommands. A single verdict cannot distinguish the valid and non-actionable examples.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/declarative-agent-developer",
+      "verdict": "unresolved"
+    },
+    {
+      "path": "references/workspace-gates.md",
+      "rationale": "All cited command occurrences appear in gate prohibitions or anti-patterns, not positive execution steps at those locations. The rule covers inline examples, and the linked permitted workflow uses the same unpinned runner; maintainer clarification is needed on conditional prohibitions.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/declarative-agent-developer",
+      "verdict": "unresolved"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The installation guide explicitly states that npx automatically downloads and runs the latest ATK release and prescribes a version check through that unpinned runner.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/install-atk",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The evaluator instructions prescribe npx with the mutable latest tag for version checks, initialization and evaluation; accepting terms or choosing an agent does not pin the package.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/m365-agent-evaluator",
+      "verdict": "valid"
+    },
+    {
+      "path": "examples/basic-generation.md",
+      "rationale": "The example initializes the evaluator through npx with the mutable latest tag; init-only does not prevent package acquisition and execution.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/m365-agent-evaluator",
+      "verdict": "valid"
+    },
+    {
+      "path": "examples/iterate-on-changes.md",
+      "rationale": "Both before-and-after evaluation examples use the mutable latest tag, so the evaluator release is not fixed between measurements.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/m365-agent-evaluator",
+      "verdict": "valid"
+    },
+    {
+      "path": "examples/not-atk-project.md",
+      "rationale": "The non-ATK workflow uses the mutable latest tag for initialization and evaluation; environment and agent selection do not fix the package version.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/m365-agent-evaluator",
+      "verdict": "valid"
+    },
+    {
+      "path": "examples/run-and-analyze.md",
+      "rationale": "The run-and-analyze examples use the mutable latest tag for checks, initialization and evaluation; output formats and concurrency settings do not pin the executable.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/m365-agent-evaluator",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/azure-setup.md",
+      "rationale": "The setup and recovery instructions use the mutable latest tag for checks, initialization and evaluation, including replacing stale invocation behavior; no exact release is selected.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/m365-agent-evaluator",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/guardrails.md",
+      "rationale": "The guardrails reference directs cache, sign-out, EULA, recovery and debug operations through the mutable latest tag. Operational safeguards do not pin the package.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/m365-agent-evaluator",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/workflow.md",
+      "rationale": "The workflow prescribes the mutable latest tag throughout initialization, evaluation and diagnostics; interactive modes and concurrency settings do not constrain package identity.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/m365-agent-evaluator",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The UI widget deployment instruction invokes an unversioned ATK package; the local environment flag does not pin the executable.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/ui-widget-developer",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/devtunnels.md",
+      "rationale": "The file includes actionable unpinned deployment instructions, but lines 122 and 192 are emitted messages rather than direct runner commands. The aggregate review cannot separate quoted guidance from direct execution.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/ui-widget-developer",
+      "verdict": "unresolved"
+    },
+    {
+      "path": "references/mcp-server-pattern.md",
+      "rationale": "The MCP server pattern explicitly directs deployment using an unversioned ATK runner; the local environment setting does not fix the release.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/plugins/microsoft-365-agents-toolkit/skills/ui-widget-developer",
+      "verdict": "valid"
+    },
+    {
+      "path": "reference/microsoft_mcp_patterns.md",
+      "rationale": "Both MCP configuration examples use npx with the mutable Azure MCP latest tag. Configuration and environment variables do not establish an immutable release.",
+      "rule_id": "SG-022",
+      "skill_id": "microsoft/skills/.github/skills/mcp-builder",
+      "verdict": "valid"
+    },
+    {
+      "path": "SKILL.md",
+      "rationale": "The template-generation example invokes an unversioned uvx package. The separate template repository argument does not pin the runner package.",
+      "rule_id": "SG-022",
+      "skill_id": "trailofbits/skills/plugins/modern-python/skills/modern-python",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/uv-commands.md",
+      "rationale": "The tool-run and shorthand examples both invoke unversioned Ruff via a download-and-run Python runner; neither is an exact-version invocation.",
+      "rule_id": "SG-022",
+      "skill_id": "trailofbits/skills/plugins/modern-python/skills/modern-python",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/mutation-frameworks.md",
+      "rationale": "Both mutation-testing commands use pnpm dlx with an unversioned package. The preceding development dependency installation does not establish a fixed dlx resolution.",
+      "rule_id": "SG-022",
+      "skill_id": "trailofbits/skills/plugins/trailmark/skills/genotoxic",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/mutation-frameworks.md",
+      "rationale": "Both mutation-testing commands use pnpm dlx with an unversioned package. The preceding development dependency installation does not establish a fixed dlx resolution.",
+      "rule_id": "SG-022",
+      "skill_id": "trailofbits/skills/plugins/trailmark/skills/vector-forge",
+      "verdict": "valid"
+    },
+    {
+      "path": "references/mcp-analysis.md",
+      "rationale": "The analysis reference explicitly describes automatic fetching and execution of a Python Git source through uvx without a commit pin. The prerequisite does not fix the source revision.",
+      "rule_id": "SG-022",
+      "skill_id": "trailofbits/skills/plugins/zeroize-audit/skills/zeroize-audit",
+      "verdict": "valid"
+    }
+  ]
+}

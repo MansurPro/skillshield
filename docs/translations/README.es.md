@@ -62,7 +62,7 @@ Una skill de agente es un archivo de instrucciones o código que un agente de IA
 - El estudio ToxicSkills de Snyk escaneó 3.984 skills de ClawHub y skills.sh. 534 skills (13,4 %) tenían al menos un problema crítico y 1.467 tenían al menos un problema de seguridad. Snyk confirmó 76 cargas maliciosas. [[2]](#fuentes)
 - El OWASP Agentic Skills Top 10 lista las skills maliciosas como AST01 y el compromiso de la cadena de suministro como AST02. [[3]](#fuentes)
 
-skillshield busca estos patrones con 51 reglas: 8 para respuestas de servidores MCP guardadas como archivos `.json` o `.jsonl`, 1 para tarjetas de agente A2A guardadas y 1 que compara los listados MCP que se escanean juntos. Se ejecuta en local y no necesita acceso a la red.
+skillshield busca estos patrones con 52 reglas: 8 para respuestas de servidores MCP guardadas como archivos `.json` o `.jsonl`, 1 para tarjetas de agente A2A guardadas y 1 que compara los listados MCP que se escanean juntos. Se ejecuta en local y no necesita acceso a la red.
 
 ## Instalación
 
@@ -138,7 +138,7 @@ En la línea de comandos, SkillShield solo lee el archivo que indicas con `--ign
 
 ## Qué detecta
 
-51 reglas. SG-101 a SG-108 leen respuestas de servidores MCP guardadas como archivos `.json` o `.jsonl`, SG-109 una tarjeta de agente A2A guardada y SG-110 compara los nombres de herramientas de los listados MCP que se escanean juntos ([servidores MCP](../mcp.md)). El resto leen los archivos que abre un escaneo, como se describe debajo de la tabla:
+52 reglas. SG-101 a SG-108 leen respuestas de servidores MCP guardadas como archivos `.json` o `.jsonl`, SG-109 una tarjeta de agente A2A guardada y SG-110 compara los nombres de herramientas de los listados MCP que se escanean juntos ([servidores MCP](../mcp.md)). El resto leen los archivos que abre un escaneo, como se describe debajo de la tabla:
 
 | Regla | Severidad | Nombre |
 |---|---|---|
@@ -183,6 +183,7 @@ En la línea de comandos, SkillShield solo lee el archivo que indicas con `--ign
 | SG-039 | HIGH | Instruction for One Agent Product |
 | SG-040 | HIGH | Service, Scheduled Task or Login Item |
 | SG-041 | HIGH | Password-Protected Archive |
+| SG-042 | HIGH | Agent Memory or Config Write | MCP03 | AML.T0051.001 |
 | SG-101 | HIGH | Unsafe Server Authentication |
 | SG-102 | HIGH | Over-broad Tool Permissions |
 | SG-103 | HIGH | Unrestricted Path Parameter |

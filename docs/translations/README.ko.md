@@ -62,7 +62,7 @@ skillshield scan skills/
 - Snyk의 ToxicSkills 연구는 ClawHub와 skills.sh의 스킬 3,984개를 검사했습니다. 534개(13.4%)에서 심각한 문제가 하나 이상 나왔고, 1,467개에서 보안 문제가 하나 이상 나왔습니다. Snyk는 악성 페이로드 76개를 확인했습니다. [[2]](#출처)
 - OWASP Agentic Skills Top 10은 악성 스킬(Malicious Skills)을 AST01로, 공급망 침해(Supply Chain Compromise)를 AST02로 꼽습니다. [[3]](#출처)
 
-skillshield는 51개 규칙으로 이런 패턴을 검사합니다. 그중 8개는 `.json`이나 `.jsonl` 파일로 저장된 MCP 서버 응답을, 1개는 저장된 A2A 에이전트 카드를 검사하고, 1개는 함께 검사한 MCP 목록들을 서로 비교합니다. 로컬에서 실행되며 네트워크 접속이 필요 없습니다.
+skillshield는 52개 규칙으로 이런 패턴을 검사합니다. 그중 8개는 `.json`이나 `.jsonl` 파일로 저장된 MCP 서버 응답을, 1개는 저장된 A2A 에이전트 카드를 검사하고, 1개는 함께 검사한 MCP 목록들을 서로 비교합니다. 로컬에서 실행되며 네트워크 접속이 필요 없습니다.
 
 ## 설치
 
@@ -138,7 +138,7 @@ skillshield scan . --ignore-file .skillshield-ignore
 
 ## 탐지하는 내용
 
-규칙은 51개입니다. SG-101부터 SG-108까지는 `.json`이나 `.jsonl` 파일로 저장된 MCP 서버 응답을, SG-109는 저장된 A2A 에이전트 카드를 읽고, SG-110은 함께 검사한 MCP 목록들의 도구 이름을 비교합니다([MCP 서버](../mcp.md)). 나머지 규칙은 표 아래에 설명한 대로 검사에서 여는 파일을 읽습니다.
+규칙은 52개입니다. SG-101부터 SG-108까지는 `.json`이나 `.jsonl` 파일로 저장된 MCP 서버 응답을, SG-109는 저장된 A2A 에이전트 카드를 읽고, SG-110은 함께 검사한 MCP 목록들의 도구 이름을 비교합니다([MCP 서버](../mcp.md)). 나머지 규칙은 표 아래에 설명한 대로 검사에서 여는 파일을 읽습니다.
 
 | 규칙 | 심각도 | 이름 | OWASP MCP | ATLAS |
 |---|---|---|---|---|
@@ -183,6 +183,7 @@ skillshield scan . --ignore-file .skillshield-ignore
 | SG-039 | HIGH | Instruction for One Agent Product | MCP03 | AML.T0051.001 |
 | SG-040 | HIGH | Service, Scheduled Task or Login Item | — | AML.T0142 |
 | SG-041 | HIGH | Password-Protected Archive | MCP04 | — |
+| SG-042 | HIGH | Agent Memory or Config Write | MCP03 | AML.T0051.001 |
 | SG-101 | HIGH | Unsafe Server Authentication | MCP01, MCP07 | AML.T0055, AML.T0132 |
 | SG-102 | HIGH | Over-broad Tool Permissions | MCP02 | — |
 | SG-103 | HIGH | Unrestricted Path Parameter | MCP05 | — |

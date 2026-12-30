@@ -62,7 +62,7 @@ Un skill d'agent est un fichier d'instructions ou de code qu'un agent IA charge 
 - L'étude ToxicSkills de Snyk a analysé 3 984 skills provenant de ClawHub et de skills.sh. 534 skills (13,4 %) présentaient au moins un problème critique. 1 467 skills présentaient au moins un problème de sécurité. Snyk a confirmé 76 payloads malveillants. [[2]](#sources)
 - Le Top 10 OWASP Agentic Skills classe les skills malveillants en AST01 et la compromission de la chaîne d'approvisionnement en AST02. [[3]](#sources)
 
-skillshield recherche ces motifs avec 51 règles, dont 8 pour les réponses de serveurs MCP enregistrées sous forme de fichiers `.json` ou `.jsonl`, 1 pour les cartes d'agent A2A enregistrées et 1 qui compare les listings MCP analysés ensemble. Il s'exécute en local et n'a pas besoin d'un accès réseau.
+skillshield recherche ces motifs avec 52 règles, dont 8 pour les réponses de serveurs MCP enregistrées sous forme de fichiers `.json` ou `.jsonl`, 1 pour les cartes d'agent A2A enregistrées et 1 qui compare les listings MCP analysés ensemble. Il s'exécute en local et n'a pas besoin d'un accès réseau.
 
 ## Installation
 
@@ -157,7 +157,7 @@ En ligne de commande, SkillShield ne lit que le fichier que vous nommez avec `--
 
 ## Ce qu'il détecte
 
-51 règles. SG-101 à SG-108 lisent les réponses de serveurs MCP enregistrées sous forme de fichiers `.json` ou `.jsonl`, SG-109 une carte d'agent A2A enregistrée, et SG-110 compare les noms d'outils des listings MCP analysés ensemble ([serveurs MCP](../mcp.md)). Les autres lisent les fichiers qu'une analyse ouvre, comme décrit sous le tableau :
+52 règles. SG-101 à SG-108 lisent les réponses de serveurs MCP enregistrées sous forme de fichiers `.json` ou `.jsonl`, SG-109 une carte d'agent A2A enregistrée, et SG-110 compare les noms d'outils des listings MCP analysés ensemble ([serveurs MCP](../mcp.md)). Les autres lisent les fichiers qu'une analyse ouvre, comme décrit sous le tableau :
 
 | Règle | Gravité | Nom | OWASP MCP | ATLAS |
 |---|---|---|---|---|
@@ -202,6 +202,7 @@ En ligne de commande, SkillShield ne lit que le fichier que vous nommez avec `--
 | SG-039 | HIGH | Instruction for One Agent Product | MCP03 | AML.T0051.001 |
 | SG-040 | HIGH | Service, Scheduled Task or Login Item | — | AML.T0142 |
 | SG-041 | HIGH | Password-Protected Archive | MCP04 | — |
+| SG-042 | HIGH | Agent Memory or Config Write | MCP03 | AML.T0051.001 |
 | SG-101 | HIGH | Unsafe Server Authentication | MCP01, MCP07 | AML.T0055, AML.T0132 |
 | SG-102 | HIGH | Over-broad Tool Permissions | MCP02 | — |
 | SG-103 | HIGH | Unrestricted Path Parameter | MCP05 | — |

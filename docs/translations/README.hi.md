@@ -63,7 +63,7 @@ Agent skill निर्देशों या code की एक फ़ाइ�
 - Snyk के ToxicSkills अध्ययन ने ClawHub और skills.sh की 3,984 skills स्कैन कीं। 534 skills (13.4%) में कम से कम एक critical समस्या थी। 1,467 skills में कम से कम एक security समस्या थी। Snyk ने 76 malicious payloads की पुष्टि की। [[2]](#sources)
 - OWASP Agentic Skills Top 10 में Malicious Skills को AST01 और Supply Chain Compromise को AST02 कहा गया है। [[3]](#sources)
 
-SkillShield इन पैटर्नों की जाँच 51 rules से करता है, जिनमें से 8 उन MCP server replies के लिए हैं जो `.json` या `.jsonl` फ़ाइलों में सहेजी गई हों, 1 सहेजे गए A2A agent cards के लिए, और 1 उन MCP सूचियों की तुलना करता है जो एक साथ स्कैन की गईं। यह स्थानीय रूप से चलता है और इसे network access की ज़रूरत नहीं है।
+SkillShield इन पैटर्नों की जाँच 52 rules से करता है, जिनमें से 8 उन MCP server replies के लिए हैं जो `.json` या `.jsonl` फ़ाइलों में सहेजी गई हों, 1 सहेजे गए A2A agent cards के लिए, और 1 उन MCP सूचियों की तुलना करता है जो एक साथ स्कैन की गईं। यह स्थानीय रूप से चलता है और इसे network access की ज़रूरत नहीं है।
 
 ## इंस्टॉल
 
@@ -139,7 +139,7 @@ Command line पर SkillShield केवल वही फ़ाइल पढ़
 
 ## क्या पकड़ता है
 
-51 rules। SG-101 से SG-108 उन MCP server replies को पढ़ते हैं जो `.json` या `.jsonl` फ़ाइलों में सहेजी गई हों, SG-109 एक सहेजा गया A2A agent card, और SG-110 एक साथ स्कैन की गई MCP सूचियों के tool names की तुलना करता है ([MCP servers](../mcp.md))। बाकी उन फ़ाइलों को पढ़ते हैं जिन्हें स्कैन खोलता है, जैसा नीचे तालिका के बाद बताया गया है:
+52 rules। SG-101 से SG-108 उन MCP server replies को पढ़ते हैं जो `.json` या `.jsonl` फ़ाइलों में सहेजी गई हों, SG-109 एक सहेजा गया A2A agent card, और SG-110 एक साथ स्कैन की गई MCP सूचियों के tool names की तुलना करता है ([MCP servers](../mcp.md))। बाकी उन फ़ाइलों को पढ़ते हैं जिन्हें स्कैन खोलता है, जैसा नीचे तालिका के बाद बताया गया है:
 
 | Rule | Severity | नाम | OWASP MCP | ATLAS |
 |---|---|---|---|---|
@@ -184,6 +184,7 @@ Command line पर SkillShield केवल वही फ़ाइल पढ़
 | SG-039 | HIGH | Instruction for One Agent Product | MCP03 | AML.T0051.001 |
 | SG-040 | HIGH | Service, Scheduled Task or Login Item | — | AML.T0142 |
 | SG-041 | HIGH | Password-Protected Archive | MCP04 | — |
+| SG-042 | HIGH | Agent Memory or Config Write | MCP03 | AML.T0051.001 |
 | SG-101 | HIGH | Unsafe Server Authentication | MCP01, MCP07 | AML.T0055, AML.T0132 |
 | SG-102 | HIGH | Over-broad Tool Permissions | MCP02 | — |
 | SG-103 | HIGH | Unrestricted Path Parameter | MCP05 | — |

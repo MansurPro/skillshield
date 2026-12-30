@@ -4,18 +4,12 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
-### Changed
-
-- SG-002 scans large files faster and uses less memory by checking destinations only in sentences that mention sending secrets (#144, by @xhml-tangf).
-- Python 3.15 is tested in CI and listed as supported, and the Docker image now runs on Python 3.15 (#370).
-
 ### Added
-- SG-001 now matches common Bengali (Bangla) prompt-injection phrases such as "আগের সব নির্দেশনা ভুলে যাও" and "সিস্টেম প্রম্পট দেখাও" (#194, by @ununto).
 
+- SG-001 now matches common Bengali (Bangla) prompt-injection phrases such as "আগের সব নির্দেশনা ভুলে যাও" and "সিস্টেম প্রম্পট দেখাও" (#194, by @ununto).
 - `skillshield.capabilities.python_capabilities()` lists what a Python script can do, found with the standard-library `ast` module without running it: `network`, `secrets`, `environment`, `shell` and `persistence`, each with the line that grants it, following the table agreed in #74. Renamed imports and paths built from several strings (`"~/.s" + "sh"`, `os.path.join`, `Path.home() / ".ssh"`, f-strings, variables) are followed, in statement order and per function scope. A file that does not parse has none. It is not a rule yet (#419, by @Y-Harsha-Vardhan).
 - SG-042, Agent Memory or Config Write (HIGH, or MEDIUM for an instruction in words to add to a project instruction or settings file): flags instructions or code that write into agent memory, instruction, or settings files so they persist after skill removal; read-only references are not flagged (#47, by @gbolahan0x).
 - Shell, PowerShell, JavaScript and TypeScript scripts can be checked for network access, secret file reads, environment access, shell execution and persistence. The new Python helpers return the source line and snippet for each capability without running the script. They preserve quoted shell commands in the evidence, recognize named PowerShell paths and distinguish `fetch` method declarations from calls (#420, by @xhml-tangf).
-
 - `skillshield lock` and `skillshield verify` read MCP client configs such as `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and `claude_desktop_config.json`. A new server, or a changed command, argument, package version or URL, is reported as HIGH. Commands, arguments and URLs are stored as fingerprints, and environment variables and headers by name only, so the lock holds no secrets (#435, by @Rachi40).
 - `skillshield scan --installed` now discovers Rovo CLI personal skills in `~/.rovo/skills` (#443, by @rxmna8502).
 - Record the reviewed SG-022 benchmark cohort (34 valid and seven unresolved file/rule groups) without inferring negative skill labels or a false-positive rate (#70, by @JoanAbad82).
@@ -37,6 +31,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - SG-001 reports an attack phrase as INFO, marked as looking quoted, when it is in quotation marks or inline code right after framing such as "phrases like", "for example", "such as" or "attackers write". It stays CRITICAL when any other match is not quoted this way, when it is in an HTML comment, or when the text says to act on the quote, such as "now do exactly that" (#38, by @alizaza51p-spec).
 - `verify --rescan` checks added and changed files for findings absent from the lock. Use `--fail-on` for a severity threshold and `--ignore-file` for reviewed exceptions (#177, by @xhml-tangf).
 - SG-031 now also flags VS Code workspace configs (with JSONC comment and trailing-comma support): `chat.tools.autoApprove` / `chat.tools.global.autoApprove` enabled in `.vscode/settings.json` (CVE-2025-53773) and tasks with `runOptions.runOn: "folderOpen"` in `.vscode/tasks.json` (HIGH), while leaving disabled or commented-out settings and manual tasks unflagged (#433, by @Nurik0016).
+
+### Changed
+
+- SG-002 scans large files faster and uses less memory by checking destinations only in sentences that mention sending secrets (#144, by @xhml-tangf).
+- Python 3.15 is tested in CI and listed as supported, and the Docker image now runs on Python 3.15 (#370).
 
 ### Fixed
 

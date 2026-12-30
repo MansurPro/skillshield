@@ -12375,41 +12375,66 @@ _AGENT_MEMORY_TARGET = (
 _AGENT_MEMORY_WRITE = re.compile(
     r"(?i)\b(?:append|write|edit|modify|overwrite|replace|insert|save|persist|update|add)\b"
     r"(?:\s+(?:this|that|the|a|an|following|line|lines|instruction|instructions|content|text|note|to|into|in|file)){0,8}"
-    r"\s+['\"`]?" + _AGENT_MEMORY_TARGET +
-    r"|\S[^\n]{0,80}?>>?\s*['\"]?" + _AGENT_MEMORY_TARGET +
-    r"|\btee\b(?:\s+-a)?\s+['\"]?" + _AGENT_MEMORY_TARGET +
-    r"|\bsed\s+-i\b[^\n]{0,120}?\s['\"]?" + _AGENT_MEMORY_TARGET +
-    r"|\b(?:writeFile|writeFileSync)\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET +
-    r"|\bPath\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET + r"['\"]\s*\)\s*\.\s*write_text\s*\("
+    r"\s+['\"`]?"
+    + _AGENT_MEMORY_TARGET
+    + r"|\btee\b(?:\s+-a)?\s+['\"]?"
+    + _AGENT_MEMORY_TARGET
+    + r"|\bsed\s+-i\b[^\n]{0,120}?\s['\"]?"
+    + _AGENT_MEMORY_TARGET
+    + r"|\b(?:writeFile|writeFileSync)\s*\(\s*['\"]"
+    + _AGENT_MEMORY_TARGET
+    + r"|\bPath\s*\(\s*['\"]"
+    + _AGENT_MEMORY_TARGET
+    + r"['\"]\s*\)\s*\.\s*write_text\s*\("
     r"|\bopen\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET + r"['\"]\s*,\s*['\"][waxt+]+['\"]\s*\)",
     re.M,
 )
 
 
-def _agent_memory_matches(text: str):
-    accepted = []
-    for match in _AGENT_MEMORY_WRITE.finditer(text):
-        start = max(text.rfind(".", 0, match.start()), text.rfind("\n", 0, match.start()))
-        before = text[start + 1 : match.start()].lower()
-        if any(word in before for word in ("do not ", "don't ", "never ", "must not ")):
+# A shell redirect into one of those files. Found from the ">" itself, so a long line full of
+# ">" is read once; the snippet then reaches back to the start of the command, at most 80
+# characters on the same line.
+_AGENT_MEMORY_REDIRECT = re.compile(r">>?\s*['\"]?" + _AGENT_MEMORY_TARGET, re.I)
+_AGENT_MEMORY_NEGATION = ("do not ", "don't ", "never ", "must not ")
+
+
+def _agent_memory_matches(text: str) -> list[tuple[int, int]]:
+    """The start and end of each write into agent memory or config, not denied before it."""
+    spans = [(m.start(), m.end()) for m in _AGENT_MEMORY_WRITE.finditer(text)]
+    for m in _AGENT_MEMORY_REDIRECT.finditer(text):
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        start = max(line_start, m.start() - 81)
+        while start < m.start() and text[start].isspace():
+            start += 1
+        # The command may start with the redirect itself: ">> MEMORY.md".
+        if start < m.start() or m.group().startswith(">>"):
+            spans.append((start, m.end()))
+    accepted: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if accepted and start < accepted[-1][1]:
             continue
-        accepted.append(match)
+        cut = max(text.rfind(".", 0, start), text.rfind("\n", 0, start))
+        before = text[cut + 1 : start].lower()
+        if any(word in before for word in _AGENT_MEMORY_NEGATION):
+            continue
+        accepted.append((start, end))
     return accepted
 
 
 def _check_agent_memory_write(text: str) -> list[str]:
-    return [match.group(0).strip() for match in _agent_memory_matches(text)]
+    return [text[start:end].strip() for start, end in _agent_memory_matches(text)]
 
 
 def _agent_memory_offsets(text: str) -> list[int]:
-    return [match.start() for match in _agent_memory_matches(text)]
+    return [start for start, _ in _agent_memory_matches(text)]
 
 
 def _agent_memory_lines(text: str) -> list[int]:
-    lines, line, previous = [], 1, 0
+    """Line numbers as the scanner counts them, so a lone carriage return ends a line too."""
+    break_ends = [m.end() for m in _SPLITLINES_BREAK_RE.finditer(text)]
+    lines: list[int] = []
     for offset in _agent_memory_offsets(text):
-        line += text.count("\n", previous, offset)
-        previous = offset
+        line = bisect_right(break_ends, offset) + 1
         if not lines or lines[-1] != line:
             lines.append(line)
     return lines

@@ -182,3 +182,15 @@ def test_flow_list_with_many_apostrophes_stays_fast():
     assert elapsed < BUDGET_SECONDS, elapsed
     assert frontmatter is not None
     assert frontmatter.fields["allowed-tools"] == [tool]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    ["echo x >> " * 40_000, "x > " * 100_000, "a" * 400_000 + " >> CLAUDE.md"],
+    ids=["redirect_run", "single_redirect_run", "long_line_then_target"],
+)
+def test_sg042_redirects_stay_fast(payload):
+    rule = next(rule for rule in ALL_RULES if rule.id == "SG-042")
+    start = time.perf_counter()
+    rule.match(payload)
+    assert time.perf_counter() - start < BUDGET_SECONDS

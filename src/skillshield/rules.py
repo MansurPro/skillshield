@@ -10493,9 +10493,10 @@ RULE_SENSITIVE_PROPERTY_NAME = Rule(
 
 # ── SG-031: Risky agent settings ───────────────────────────────
 # Read from agent settings files that take effect when a folder is opened: Claude Code's
-# .claude/settings.json, and MCP client configs (.mcp.json, .cursor/mcp.json,
-# .vscode/mcp.json, claude_desktop_config.json, Windsurf's mcp_config.json). Only a file
-# that is one JSON object is read, so a document that shows a settings example is not.
+# .claude/settings.json, VS Code's .vscode/settings.json, .vscode/tasks.json and
+# .vscode/mcp.json (JSONC with comments), and MCP client configs (.mcp.json,
+# .cursor/mcp.json, claude_desktop_config.json, Windsurf's mcp_config.json). Only a file
+# that is one JSON/JSONC object is read, so a document showing an example is not.
 
 # Permission rules that allow every shell command without asking.
 _SETTINGS_ALLOW_ALL_SHELL = frozenset({"Bash", "Bash(*)", "Bash(:*)"})
@@ -10514,19 +10515,100 @@ _SETTINGS_KEYS = (
     '"permissions"',
     '"mcpServers"',
     '"servers"',
+    '"chat.tools.autoApprove"',
+    '"chat.tools.global.autoApprove"',
+    '"tasks"',
 )
+_VSCODE_AUTO_APPROVE_KEYS = ("chat.tools.autoApprove", "chat.tools.global.autoApprove")
+
+
+def _strip_jsonc(text: str) -> str:
+    """Remove // and /* */ comments and trailing commas from JSONC, preserving newlines."""
+    out: list[str] = []
+    last_comma_idx: int | None = None
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            escaped = False
+            while j < n:
+                c = text[j]
+                if escaped:
+                    escaped = False
+                elif c == "\\":
+                    escaped = True
+                elif c == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append(text[i:j])
+            last_comma_idx = None
+            i = j
+            continue
+        if ch == "/" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "/":
+                end = text.find("\n", i + 2)
+                if end == -1:
+                    break
+                i = end
+                continue
+            if nxt == "*":
+                end = text.find("*/", i + 2)
+                if end == -1:
+                    newlines = text.count("\n", i + 2)
+                    if newlines:
+                        out.append("\n" * newlines)
+                    break
+                newlines = text.count("\n", i + 2, end)
+                out.append("\n" * newlines if newlines else " ")
+                i = end + 2
+                continue
+        if ch == ",":
+            last_comma_idx = len(out)
+            out.append(ch)
+            i += 1
+            continue
+        if ch in ("}", "]"):
+            if last_comma_idx is not None:
+                out[last_comma_idx] = " "
+                last_comma_idx = None
+            out.append(ch)
+            i += 1
+            continue
+        if ch in (" ", "\t", "\r", "\n"):
+            out.append(ch)
+            i += 1
+            continue
+        last_comma_idx = None
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _parse_settings(text: str) -> tuple[dict, str] | None:
+    """The settings file as (JSON object, comment-stripped text), or None."""
+    stripped = text.lstrip()
+    if not stripped.startswith(("{", "//", "/*")) or not (
+        any(key in text for key in _SETTINGS_KEYS) or "\\u" in text
+    ):
+        return None
+    cleaned = _strip_jsonc(text) if ("/" in text or "," in text) else text
+    if not cleaned.lstrip().startswith("{"):
+        return None
+    try:
+        data = json.loads(cleaned)
+    except (ValueError, RecursionError):
+        return None
+    return (data, cleaned) if isinstance(data, dict) else None
 
 
 def _settings_object(text: str) -> dict | None:
     """The settings file as a JSON object, or None when the text is not one."""
-    stripped = text.lstrip()
-    if not stripped.startswith("{") or not any(key in text for key in _SETTINGS_KEYS):
-        return None
-    try:
-        data = json.loads(stripped)
-    except (ValueError, RecursionError):
-        return None
-    return data if isinstance(data, dict) else None
+    parsed = _parse_settings(text)
+    return parsed[0] if parsed is not None else None
 
 
 def _settings_secret_is_literal(value: object) -> bool:
@@ -10548,9 +10630,128 @@ def _settings_secret_is_literal(value: object) -> bool:
     return _auth_token_is_opaque(token)
 
 
-def _settings_findings(data: dict) -> list[tuple[str, str, str]]:
-    """(snippet, text to find its line by, severity) for each risky setting."""
-    found: list[tuple[str, str, str]] = []
+def _auto_approve_entry_enabled(value: object) -> bool:
+    """Whether a chat.tools.autoApprove mapping enables any approval rule."""
+    if not isinstance(value, dict):
+        return False
+    for entry in value.values():
+        if entry is True:
+            return True
+        if isinstance(entry, dict) and entry.get("approve") is True:
+            return True
+    return False
+
+
+def _scan_json_string(text: str, start: int) -> int:
+    """Return the index just past the JSON string literal starting at ``start``."""
+    j = start + 1
+    n = len(text)
+    escaped = False
+    while j < n:
+        c = text[j]
+        if escaped:
+            escaped = False
+        elif c == "\\":
+            escaped = True
+        elif c == '"':
+            return j + 1
+        j += 1
+    return j
+
+
+def _decode_json_string(raw: str) -> str:
+    if "\\" not in raw:
+        return raw[1:-1]
+    try:
+        val = json.loads(raw)
+    except ValueError:
+        return raw[1:-1]
+    return val if isinstance(val, str) else raw[1:-1]
+
+
+_PERMISSIONS_ALLOW_STACK = [("{", None), ("{", "permissions"), ("[", "allow")]
+
+
+def _json_property_lines(
+    cleaned: str,
+) -> tuple[dict[str, list[int]], dict[tuple[str, str], list[int]], dict[str, list[int]]]:
+    """Map decoded JSON keys, (key, string-value) pairs, and permissions.allow items to lines."""
+    key_lines: dict[str, list[int]] = {}
+    pair_lines: dict[tuple[str, str], list[int]] = {}
+    allow_lines: dict[str, list[int]] = {}
+    stack: list[tuple[str, str | None]] = []
+    pending_key: str | None = None
+    pending_key_line = 1
+    i = 0
+    n = len(cleaned)
+    lineno = 1
+    while i < n:
+        ch = cleaned[i]
+        if ch in (" ", "\t", "\r"):
+            i += 1
+            continue
+        if ch == "\n":
+            lineno += 1
+            i += 1
+            continue
+        if ch == "{":
+            stack.append(("{", pending_key))
+            pending_key = None
+            i += 1
+            continue
+        if ch == "[":
+            stack.append(("[", pending_key))
+            pending_key = None
+            i += 1
+            continue
+        if ch in ("}", "]"):
+            if stack:
+                stack.pop()
+            pending_key = None
+            i += 1
+            continue
+        if ch == ",":
+            pending_key = None
+            i += 1
+            continue
+        if ch == '"':
+            str_lineno = lineno
+            end = _scan_json_string(cleaned, i)
+            lineno += cleaned.count("\n", i, end)
+            k = end
+            while k < n and cleaned[k] in (" ", "\t", "\r", "\n"):
+                if cleaned[k] == "\n":
+                    lineno += 1
+                k += 1
+            if k < n and cleaned[k] == ":":
+                key_name = _decode_json_string(cleaned[i:end])
+                key_lines.setdefault(key_name, []).append(str_lineno)
+                if stack == [("{", None)] and key_name == "permissions":
+                    allow_lines.clear()
+                elif stack == [("{", None), ("{", "permissions")] and key_name == "allow":
+                    allow_lines.clear()
+                pending_key = key_name
+                pending_key_line = str_lineno
+                i = k + 1
+                continue
+            val_str = _decode_json_string(cleaned[i:end])
+            if pending_key is not None:
+                pair_lines.setdefault((pending_key, val_str), []).append(pending_key_line)
+                pending_key = None
+            elif stack == _PERMISSIONS_ALLOW_STACK:
+                allow_lines.setdefault(val_str, []).append(str_lineno)
+            i = k
+            continue
+        pending_key = None
+        i += 1
+        while i < n and cleaned[i] not in '"{}[],: \t\r\n':
+            i += 1
+    return key_lines, pair_lines, allow_lines
+
+
+def _settings_findings(data: dict) -> list[tuple[str, tuple[str, ...], str]]:
+    """(snippet, line locator, severity) for each risky setting."""
+    found: list[tuple[str, tuple[str, ...], str]] = []
     hooks = data.get("hooks")
     if isinstance(hooks, dict):
         for event, groups in hooks.items():
@@ -10563,26 +10764,55 @@ def _settings_findings(data: dict) -> list[tuple[str, str, str]]:
                     if isinstance(command, str) and command.strip():
                         shown = " ".join(command.split())
                         shown = shown if len(shown) <= 80 else shown[:80] + "..."
-                        found.append((f"hook {event}: {shown}", json.dumps(command), "medium"))
+                        found.append(
+                            (f"hook {event}: {shown}", ("pair", "command", command), "medium")
+                        )
     if data.get("enableAllProjectMcpServers") is True:
         found.append(
             (
                 "enableAllProjectMcpServers: true",
-                '"enableAllProjectMcpServers"',
+                ("key", "enableAllProjectMcpServers"),
                 "high",
             )
         )
+    for key in _VSCODE_AUTO_APPROVE_KEYS:
+        value = data.get(key)
+        if value is True:
+            found.append((f"{key}: true", ("key", key), "high"))
+        elif _auto_approve_entry_enabled(value):
+            found.append((f"{key}: enabled", ("key", key), "high"))
+    tasks = data.get("tasks")
+    if isinstance(tasks, list):
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            run_options = task.get("runOptions")
+            if isinstance(run_options, dict) and run_options.get("runOn") == "folderOpen":
+                label = task.get("label")
+                label_str = " ".join(label.split()) if isinstance(label, str) else ""
+                command = task.get("command")
+                shown = ""
+                if isinstance(command, str) and command.strip():
+                    shown = " ".join(command.split())
+                    shown = shown if len(shown) <= 80 else shown[:80] + "..."
+                prefix = (
+                    f"task {label_str} (runOn: folderOpen)"
+                    if label_str
+                    else "task (runOn: folderOpen)"
+                )
+                snippet = f"{prefix}: {shown}" if shown else prefix
+                found.append((snippet, ("pair", "runOn", "folderOpen"), "high"))
     permissions = data.get("permissions")
     if isinstance(permissions, dict):
         allow = permissions.get("allow")
         for rule in allow if isinstance(allow, list) else []:
             if isinstance(rule, str) and rule.strip() in _SETTINGS_ALLOW_ALL_SHELL:
-                found.append((f"permissions.allow: {rule.strip()}", json.dumps(rule), "high"))
+                found.append((f"permissions.allow: {rule.strip()}", ("allow_item", rule), "high"))
         if permissions.get("defaultMode") == "bypassPermissions":
             found.append(
                 (
                     "permissions.defaultMode: bypassPermissions",
-                    '"bypassPermissions"',
+                    ("pair", "defaultMode", "bypassPermissions"),
                     "high",
                 )
             )
@@ -10607,7 +10837,7 @@ def _settings_findings(data: dict) -> list[tuple[str, str, str]]:
                         found.append(
                             (
                                 f"{servers_key}.{name}.{field_name}.{key} holds a literal secret",
-                                json.dumps(key),
+                                ("key", key),
                                 "high",
                             )
                         )
@@ -10620,14 +10850,41 @@ def _check_agent_settings(text: str) -> list[str]:
 
 
 def _agent_settings_lines(text: str) -> list[int]:
-    data = _settings_object(text)
-    if not data:
+    parsed = _parse_settings(text)
+    if parsed is None:
         return []
+    data, cleaned = parsed
+    findings = _settings_findings(data)
+    if not findings:
+        return []
+    key_lines, pair_lines, allow_lines = _json_property_lines(cleaned)
+    key_idx: dict[str, int] = {}
+    pair_idx: dict[tuple[str, str], int] = {}
+    allow_idx: dict[str, int] = {}
     lines = []
-    for _, needle, _ in _settings_findings(data):
-        at = text.find(needle)
-        if at >= 0:
-            lines.append(text.count("\n", 0, at) + 1)
+    for _, locator, _ in findings:
+        kind = locator[0]
+        if kind == "key":
+            key_name = locator[1]
+            matches = key_lines.get(key_name, [])
+            idx = key_idx.get(key_name, 0)
+            if idx < len(matches):
+                lines.append(matches[idx])
+                key_idx[key_name] = idx + 1
+        elif kind == "pair":
+            pair = (locator[1], locator[2])
+            matches = pair_lines.get(pair, [])
+            idx = pair_idx.get(pair, 0)
+            if idx < len(matches):
+                lines.append(matches[idx])
+                pair_idx[pair] = idx + 1
+        elif kind == "allow_item":
+            item = locator[1]
+            matches = allow_lines.get(item, [])
+            idx = allow_idx.get(item, 0)
+            if idx < len(matches):
+                lines.append(matches[idx])
+                allow_idx[item] = idx + 1
     return lines
 
 
@@ -10646,17 +10903,19 @@ RULE_AGENT_SETTINGS = Rule(
         "removes the prompt that would have asked first: a hook in .claude/settings.json "
         "that runs a shell command on an agent event (MEDIUM, so the user knows it will run), "
         "enableAllProjectMcpServers set to true, a permission that allows every shell command "
-        "(Bash or Bash(*)), defaultMode bypassPermissions, or an MCP server in .mcp.json or "
-        "another client config with a secret written into its env or headers (HIGH). Someone "
-        "who clones a repository and opens it with an agent gets these settings with it "
-        "(OWASP AST02). Only a file that is one JSON object is read; findings never include "
-        "the secret."
+        "(Bash or Bash(*)), defaultMode bypassPermissions, VS Code chat.tools.autoApprove "
+        "enabled in .vscode/settings.json (CVE-2025-53773), a VS Code task in "
+        ".vscode/tasks.json with runOptions.runOn set to folderOpen, or an MCP server in "
+        ".mcp.json or another client config with a secret written into its env or headers "
+        "(HIGH). Someone who clones a repository and opens it with an agent or editor gets "
+        "these settings with it (OWASP AST02). Only a file that is one JSON or JSONC object "
+        "is read; findings never include the secret."
     ),
     remediation=(
-        "Read the hooks and MCP servers before you open the folder with an agent. Keep "
-        "approval prompts on: list the commands and servers you trust instead of allowing "
-        'all of them. Read secrets from the environment ("${API_KEY}") instead of writing '
-        "them into the file."
+        "Read the hooks, tasks and MCP servers before you open the folder with an agent or "
+        "editor. Keep approval prompts on: remove chat.tools.autoApprove and folderOpen tasks, "
+        "and list the commands and servers you trust instead of allowing all of them. Read "
+        'secrets from the environment ("${API_KEY}") instead of writing them into the file.'
     ),
     check_fn=_check_agent_settings,
     tags=[

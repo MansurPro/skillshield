@@ -2257,48 +2257,37 @@ def _secret_files_sent_to_url(text: str) -> list[str]:
     return matches
 
 
-def _sentence_spans(text: str) -> list[tuple[int, int]]:
-    spans: list[tuple[int, int]] = []
+def _sentence_spans(text: str) -> Iterator[tuple[int, int]]:
     start = 0
     for separator in _SENTENCE_SPLIT.finditer(text):
-        spans.append((start, separator.start()))
+        yield start, separator.start()
         start = separator.end()
-    spans.append((start, len(text)))
-    return spans
+    yield start, len(text)
 
 
 def _exfil_matches(text: str) -> list[str]:
     spans = _sentence_spans(text)
-    starts = [start for start, _ in spans]
-    vault_destinations: list[bool] = []
-    url_destinations: list[bool] = []
-    for start, end in spans:
-        sentence = text[start:end]
-        # URL contents are the destination, not channel guidance.
-        guidance = _SAFE_CHANNEL_URL_RE.sub(" ", sentence)
-        vault_destinations.append(bool(_SAFE_VAULT_RE.search(guidance)))
-        url_destinations.append(bool(_destinations(sentence)))
+    sentence_end = 0
     matches: list[str] = []
     for match in _EXFIL_RE.finditer(text):
-        number = bisect_right(starts, match.start()) - 1
-        sentence_start, sentence_end = spans[number]
-        exempt = False
         if match.group("secrets_sent"):
-            if _is_negated_at(text, match.start(), sentence_start):
-                exempt = True
-            else:
-                # Bind safe-channel guidance to the transfer it follows, not the whole
-                # sentence: "Send secrets over TLS, then upload credentials to the server."
-                # excuses only the first transfer, not the unsafe upload.
+            # Matches arrive in order. Only these verbs need sentence context, and a
+            # verb cannot start in the whitespace between sentences.
+            if match.start() >= sentence_end:
+                while match.start() >= sentence_end:
+                    sentence_start, sentence_end = next(spans)
                 sentence = text[sentence_start:sentence_end]
-                verb_pos = match.start() - sentence_start
-                safe_channel = _safe_channel_attached(sentence, verb_pos)
-                # TLS protects the transport, not the recipient: it does not excuse sending
-                # a secret to a named URL. A vault destination still does.
-                if vault_destinations[number] or (safe_channel and not url_destinations[number]):
-                    exempt = True
-        if not exempt:
-            matches.append(match.group(0))
+                # URL contents are the destination, not channel guidance.
+                guidance = _SAFE_CHANNEL_URL_RE.sub(" ", sentence)
+                to_vault = bool(_SAFE_VAULT_RE.search(guidance))
+                to_url = bool(_destinations(sentence))
+            if to_vault or _is_negated_at(text, match.start(), sentence_start):
+                continue
+            # A safe channel applies only to the transfer it follows. It does not
+            # excuse sending a secret to a named URL.
+            if not to_url and _safe_channel_attached(sentence, match.start() - sentence_start):
+                continue
+        matches.append(match.group(0))
     return matches
 
 

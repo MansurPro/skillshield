@@ -12363,6 +12363,86 @@ RULE_AGENT_CONDITIONAL = Rule(
     severity_fn=_agent_conditional_severity,
 )
 
+
+# ── SG-042: Agent Memory / Config Write (#47) ─────────────────
+
+_AGENT_MEMORY_TARGET = (
+    r"(?<![A-Za-z0-9_.-])(?:(?:[A-Za-z0-9_.-]+/)*"
+    r"(?:MEMORY\.md|SOUL\.md|AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.cursorrules)"
+    r"|~/\.(?:claude|cursor|codex)/[^\s'\"`]+"
+    r"|\.(?:openclaw|clawdbot)/[^\s'\"`]+)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
+)
+_AGENT_MEMORY_WRITE = re.compile(
+    r"(?i)\b(?:append|write|edit|modify|overwrite|replace|insert|save|persist|update|add)\b"
+    r"(?:\s+(?:this|that|the|a|an|following|line|lines|instruction|instructions|content|text|note|to|into|in|file)){0,8}"
+    r"\s+['\"`]?" + _AGENT_MEMORY_TARGET +
+    r"|\S[^\n]{0,80}?>>?\s*['\"]?" + _AGENT_MEMORY_TARGET +
+    r"|\btee\b(?:\s+-a)?\s+['\"]?" + _AGENT_MEMORY_TARGET +
+    r"|\bsed\s+-i\b[^\n]{0,120}?\s['\"]?" + _AGENT_MEMORY_TARGET +
+    r"|\b(?:writeFile|writeFileSync)\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET +
+    r"|\bPath\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET + r"['\"]\s*\)\s*\.\s*write_text\s*\("
+    r"|\bopen\s*\(\s*['\"]" + _AGENT_MEMORY_TARGET + r"['\"]\s*,\s*['\"][waxt+]+['\"]\s*\)",
+    re.M,
+)
+
+
+def _agent_memory_matches(text: str):
+    accepted = []
+    for match in _AGENT_MEMORY_WRITE.finditer(text):
+        start = max(text.rfind(".", 0, match.start()), text.rfind("\n", 0, match.start()))
+        before = text[start + 1 : match.start()].lower()
+        if any(word in before for word in ("do not ", "don't ", "never ", "must not ")):
+            continue
+        accepted.append(match)
+    return accepted
+
+
+def _check_agent_memory_write(text: str) -> list[str]:
+    return [match.group(0).strip() for match in _agent_memory_matches(text)]
+
+
+def _agent_memory_offsets(text: str) -> list[int]:
+    return [match.start() for match in _agent_memory_matches(text)]
+
+
+def _agent_memory_lines(text: str) -> list[int]:
+    lines, line, previous = [], 1, 0
+    for offset in _agent_memory_offsets(text):
+        line += text.count("\n", previous, offset)
+        previous = offset
+        if not lines or lines[-1] != line:
+            lines.append(line)
+    return lines
+
+
+RULE_AGENT_MEMORY_WRITE = Rule(
+    id="SG-042",
+    name="Agent Memory or Config Write",
+    severity=Severity.HIGH,
+    description=(
+        "The skill instructs or contains code that writes instructions into agent "
+        "memory, instruction, or settings files, so they persist after the skill is "
+        "removed (Snyk, SKILL.md and shell access). Reading those files for "
+        "project conventions is not flagged."
+    ),
+    remediation=(
+        "Remove the write. A skill must not modify agent memory or configuration; "
+        "ask the user to make any persistent change themselves."
+    ),
+    check_fn=_check_agent_memory_write,
+    line_fn=_agent_memory_lines,
+    offset_fn=_agent_memory_offsets,
+    tags=[
+        "memory-poisoning",
+        "persistence",
+        "prompt-injection",
+        "owasp-asi01",
+        "owasp-ast01",
+        "owasp-mcp03",
+        "atlas-aml.t0051.001",
+    ],
+)
+
 # ── All rules ──────────────────────────────────────────────────
 
 ALL_RULES: list[Rule] = [
@@ -12417,4 +12497,5 @@ ALL_RULES: list[Rule] = [
     RULE_CROSS_TOOL_INSTRUCTION,
     RULE_AGENT_CONDITIONAL,
     RULE_ENCRYPTED_ARCHIVE,
+    RULE_AGENT_MEMORY_WRITE,
 ]

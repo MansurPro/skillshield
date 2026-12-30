@@ -384,6 +384,11 @@ class TestAgentSpecificLocations:
         assert code == 0
         assert payload["total"] == 1
         assert payload["results"][0]["path"] == str(rovo_skill)
+        assert payload["results"][0]["agent"] == "Rovo CLI"
+        matching = [loc for loc in payload["locations"] if loc["path"] == str(rovo_root / "skills")]
+        assert len(matching) == 1
+        assert matching[0]["agent"] == "Rovo CLI"
+        assert matching[0]["skills"] == 1
 
 
 class TestSymlinksDedupeAndErrors:

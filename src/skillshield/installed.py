@@ -342,16 +342,16 @@ def discover_locations(
                 scope_rank=1,
             ),
             InstalledLocation(
-                agent="OpenClaw",
-                path=resolved_cwd / "skills",
-                display="skills",
-                scope_rank=2,
-            ),
-            InstalledLocation(
                 agent="Rovo CLI",
                 path=resolved_home / ".rovo" / "skills",
                 display="~/.rovo/skills",
                 scope_rank=1,
+            ),
+            InstalledLocation(
+                agent="OpenClaw",
+                path=resolved_cwd / "skills",
+                display="skills",
+                scope_rank=2,
             ),
         ]
     )

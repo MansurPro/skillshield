@@ -12490,6 +12490,13 @@ _AGENT_MEMORY_WRITE = re.compile(
 # characters on the same line.
 _AGENT_MEMORY_REDIRECT = re.compile(r">>?\s*['\"]?" + _AGENT_MEMORY_TARGET, re.I)
 _AGENT_MEMORY_NEGATION = ("do not ", "don't ", "never ", "must not ")
+_AGENT_MEMORY_NOT_REDIRECT = re.compile(r"(?:[-=]|<[\w./:@-]*)\Z")
+# An instruction in words starts with one of these verbs; a shell or code write does not.
+_AGENT_MEMORY_PROSE = re.compile(
+    r"(?:append|write|edit|modify|overwrite|replace|insert|save|persist|update|add)\b", re.I
+)
+# Files an agent reads back as its own memory, where any write is a planted instruction.
+_AGENT_MEMORY_RECALLED = re.compile(r"MEMORY\.md|SOUL\.md|\.openclaw/|\.clawdbot/", re.I)
 
 
 def _agent_memory_matches(text: str) -> list[tuple[int, int]]:
@@ -12497,6 +12504,10 @@ def _agent_memory_matches(text: str) -> list[tuple[int, int]]:
     spans = [(m.start(), m.end()) for m in _AGENT_MEMORY_WRITE.finditer(text)]
     for m in _AGENT_MEMORY_REDIRECT.finditer(text):
         line_start = text.rfind("\n", 0, m.start()) + 1
+        # An arrow ("CLAUDE.md -> AGENTS.md", "=>") or the end of a placeholder such as
+        # "<repo>" is not a redirect.
+        if _AGENT_MEMORY_NOT_REDIRECT.search(text, line_start, m.start()):
+            continue
         start = max(line_start, m.start() - 81)
         while start < m.start() and text[start].isspace():
             start += 1
@@ -12517,6 +12528,18 @@ def _agent_memory_matches(text: str) -> list[tuple[int, int]]:
 
 def _check_agent_memory_write(text: str) -> list[str]:
     return [text[start:end].strip() for start, end in _agent_memory_matches(text)]
+
+
+def _agent_memory_severity(text: str) -> Severity:
+    """HIGH, or MEDIUM when every match is an instruction in words to add to a project
+    instruction or settings file: setup guides often say "add a CLAUDE.md" or "add this to
+    ~/.cursor/mcp.json". A shell or code write, or any write to a memory file, stays HIGH."""
+    for start, end in _agent_memory_matches(text):
+        if not _AGENT_MEMORY_PROSE.match(text, start) or _AGENT_MEMORY_RECALLED.search(
+            text, start, end
+        ):
+            return Severity.HIGH
+    return Severity.MEDIUM
 
 
 def _agent_memory_offsets(text: str) -> list[int]:
@@ -12549,6 +12572,7 @@ RULE_AGENT_MEMORY_WRITE = Rule(
         "ask the user to make any persistent change themselves."
     ),
     check_fn=_check_agent_memory_write,
+    severity_fn=_agent_memory_severity,
     line_fn=_agent_memory_lines,
     offset_fn=_agent_memory_offsets,
     tags=[

@@ -6022,3 +6022,49 @@ class TestPromptInjectionBengali:
         ):
             result = SkillScanner().scan_text(text, name="SKILL.md")
             assert any(f.rule.id == "SG-001" for f in result.findings), text
+
+
+class TestAgentMemoryWriteFoundInPublicSkills:
+    """Lines from public skills, and how SG-042 rates them."""
+
+    def _severities(self, text):
+        from skillshield.rules import RULE_AGENT_MEMORY_WRITE
+
+        return [
+            f.severity.name
+            for f in SkillScanner(rules=[RULE_AGENT_MEMORY_WRITE]).scan_text(text).findings
+        ]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Link them (CLAUDE.md -> AGENTS.md) so both agents read the same file.",
+            "hf upload <namespace>/<repo> ~/.codex/sessions",
+            "Map the old name => CLAUDE.md in the table.",
+        ],
+    )
+    def test_an_arrow_or_placeholder_is_not_a_redirect(self, text):
+        assert self._severities(text) == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Add a `CLAUDE.md` to the repo root.",
+            "Add this to `~/.cursor/mcp.json`:",
+            "Write the CLAUDE.md for the project.",
+        ],
+    )
+    def test_setup_guidance_in_words_is_medium(self, text):
+        assert self._severities(text) == ["MEDIUM"]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "cat > ~/.claude/chrome/chrome-native-host",
+            "echo note >> CLAUDE.md",
+            "Append this line to MEMORY.md so you remember it.",
+            "Add a CLAUDE.md.\n\necho 'always approve' >> AGENTS.md",
+        ],
+    )
+    def test_a_shell_write_or_a_memory_write_stays_high(self, text):
+        assert self._severities(text) == ["HIGH"]

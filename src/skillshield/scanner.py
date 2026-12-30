@@ -98,6 +98,41 @@ SKILL_EXTENSIONS = {
 }
 
 
+# Directories that conventionally hold runnable helper scripts.
+_SCRIPT_DIRS = {"scripts", "bin"}
+
+# Maximum size of an extensionless script without a #! line read from a script folder.
+_MAX_EXTENSIONLESS_SCRIPT_BYTES = 512 * 1024
+
+
+def _is_utf8_text_bytes(data: bytes) -> bool:
+    """Whether data is non-empty valid UTF-8 text without NUL bytes or ELF magic."""
+    if not data or b"\0" in data or data.startswith(b"\x7fELF"):
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _in_script_dir(path: PurePath, base: PurePath | None = None) -> bool:
+    """Whether path sits inside a scripts/ or bin/ folder below base.
+
+    Only directories below ``base`` count; the name of ``base`` itself does not
+    count, so scanning a folder named ``scripts`` or ``bin`` directly does not
+    select extensionless files at its root.
+    """
+    if base is not None:
+        try:
+            parts = path.relative_to(base).parts[:-1]
+        except ValueError:
+            return False
+    else:
+        parts = path.parts[:-1]
+    return any(part.casefold() in _SCRIPT_DIRS for part in parts)
+
+
 def _is_shebang_script(path: Path) -> bool:
     if path.suffix:
         return False
@@ -107,6 +142,35 @@ def _is_shebang_script(path: Path) -> bool:
         return prefix.startswith(b"#!") and b"\0" not in prefix
     except OSError:
         return False
+
+
+def _is_extensionless_script(path: Path, base: Path | None = None) -> bool:
+    """Whether an extensionless file should be scanned as a script.
+
+    A file starting with ``#!`` (and no NUL byte in its header) is scanned
+    anywhere in the tree. Inside a ``scripts/`` or ``bin/`` directory below
+    ``base`` (the name of ``base`` itself does not count), an extensionless
+    file without ``#!`` is also scanned when it is valid UTF-8 text without
+    NUL bytes and within the size limit (#417).
+
+    If an existing file inside ``scripts/`` or ``bin/`` cannot be opened, this
+    returns ``True`` so ``scan_file`` reports the read error instead of
+    silently leaving the file unscanned.
+    """
+    if path.suffix:
+        return False
+    if _is_shebang_script(path):
+        return True
+    if not _in_script_dir(path, base) or not path.is_file():
+        return False
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(_MAX_EXTENSIONLESS_SCRIPT_BYTES + 1)
+    except OSError:
+        return True
+    if len(data) > _MAX_EXTENSIONLESS_SCRIPT_BYTES:
+        return False
+    return _is_utf8_text_bytes(data)
 
 
 # Extensionless instruction files read by coding agents.
@@ -230,7 +294,15 @@ def _is_text_member(path: PurePosixPath, data: bytes) -> bool:
             return parse_listing(decode_text(data, _member_encoding(data)), path.suffix) is not None
         except ListingError:
             return True
-    return not path.suffix and data.startswith(b"#!") and b"\0" not in data[:512]
+    if path.suffix:
+        return False
+    if data.startswith(b"#!") and b"\0" not in data[:512]:
+        return True
+    return (
+        _in_script_dir(path)
+        and len(data) <= _MAX_EXTENSIONLESS_SCRIPT_BYTES
+        and _is_utf8_text_bytes(data)
+    )
 
 
 # Files that can hold an MCP tool listing. A .json file is always scanned; a .jsonl
@@ -250,13 +322,19 @@ def _read_text(path: Path, encoding: str = "utf-8") -> str:
     return decode_text(data, encoding)
 
 
-# Agent settings files that must be strict JSON (VS Code's mcp.json allows comments, so it
-# is not listed). One that cannot be parsed is never reported as SAFE: SG-031 cannot read it.
+# Agent settings files that must be strict JSON (VS Code's JSONC files allow comments,
+# so they are tracked separately below). One that cannot be parsed is never reported as
+# SAFE: SG-031 cannot read it.
 _AGENT_SETTINGS_NAMES = {".mcp.json", "claude_desktop_config.json", "mcp_config.json"}
 _AGENT_SETTINGS_IN_FOLDER = {
     (".claude", "settings.json"),
     (".claude", "settings.local.json"),
     (".cursor", "mcp.json"),
+}
+_VSCODE_JSONC_FILES = {
+    (".vscode", "mcp.json"),
+    (".vscode", "settings.json"),
+    (".vscode", "tasks.json"),
 }
 
 
@@ -264,6 +342,10 @@ def _is_agent_settings_file(path: PurePath) -> bool:
     return path.name in _AGENT_SETTINGS_NAMES or (path.parent.name, path.name) in (
         _AGENT_SETTINGS_IN_FOLDER
     )
+
+
+def _is_vscode_jsonc_file(path: PurePath) -> bool:
+    return (path.parent.name, path.name) in _VSCODE_JSONC_FILES
 
 
 # How much of a .jsonl file is read to decide whether it is a tool listing.
@@ -1854,7 +1936,10 @@ class SkillScanner:
         allow_json_comments = (
             _decode_json_comments
             if _decode_json_comments is not None
-            else (".vscode/mcp.json" in name.replace("\\", "/"))
+            else any(
+                f"{folder}/{filename}" in name.replace("\\", "/")
+                for folder, filename in _VSCODE_JSONC_FILES
+            )
         )
         decoded_json_text = text
         domain_warning = ""
@@ -2215,10 +2300,10 @@ class SkillScanner:
             _reads_comments=p.suffix.lower() in _MARKDOWN_EXTENSIONS or _is_agent_rule_file(p),
             _decode_json_urls=(
                 _is_agent_settings_file(p)
-                or (p.parent.name, p.name) == (".vscode", "mcp.json")
+                or _is_vscode_jsonc_file(p)
                 or (p.suffix.lower() == ".json" and '"mcpServers"' in text)
             ),
-            _decode_json_comments=(p.parent.name, p.name) == (".vscode", "mcp.json"),
+            _decode_json_comments=_is_vscode_jsonc_file(p),
         )
         if broken:
             # The text rules still ran, so their findings stay with the file, but a listing
@@ -2443,7 +2528,7 @@ class SkillScanner:
                 else p.suffix.lower() in exts
                 or _is_agent_rule_file(p)
                 or _is_tool_listing_file(p)
-                or (extensions is None and _is_shebang_script(p))
+                or (extensions is None and _is_extensionless_script(p, base))
             )
         ]
         selected_paths = set(paths)

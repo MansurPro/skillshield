@@ -71,6 +71,41 @@ cannot be read or validated. Tool names must be unique. A reply with an empty
 `tools` array can show that every tool was removed. A reply with only prompts or
 resources cannot.
 
+### Lock the servers in a client config
+
+An approved server can also change in the config that starts it: a new command, other
+arguments or a newer package version. Lock the config you reviewed, then check it again:
+
+```bash
+skillshield lock .mcp.json -o mcp.lock
+skillshield verify .mcp.json --lock mcp.lock
+```
+
+This reads one JSON file with an `mcpServers` or `servers` object, such as `.mcp.json`,
+`.cursor/mcp.json`, `.vscode/mcp.json` or `claude_desktop_config.json`. Use a separate lock
+file for each config. A config with comments or a repeated key is not read, and exits 2.
+
+For each server the lock stores:
+
+- SHA-256 fingerprints of its command, arguments, URL and other settings;
+- the names of its environment variables and headers, never their values;
+- the package name and version that `npx`, `pnpm dlx`, `bunx`, `uvx` or `pipx run` downloads,
+  unless an option SkillShield does not know comes before it.
+
+A new server, or a changed command, argument or URL, is HIGH. A removed server, or a change
+to only the names or other settings, is MEDIUM:
+
+```text
+HIGH  changed server mail (arguments)
+  package  example-mail 1.0.15 -> example-mail 1.0.16
+Changed since mcp.lock: 1 MCP server(s)
+```
+
+A new value for an environment variable or header is not reported. Keep secrets there: a
+short or guessable secret written into the arguments or URL could be found by trying values
+against its fingerprint. A package with no exact version can change without any change to
+the config. [SG-022](rules.md) reports one that runs without asking, such as `npx -y`.
+
 ## Several servers scanned together
 
 MCP tool names have no namespace, so when an agent loads several servers, two can offer a

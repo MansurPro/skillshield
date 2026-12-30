@@ -17,8 +17,11 @@ skillshield lock ./skills/                 # record a hash of every file in each
 skillshield verify ./skills/               # report what changed since the lock
 skillshield lock tools.json -o tools.lock  # record the tools in a saved MCP listing
 skillshield verify tools.json --lock tools.lock
+skillshield lock .mcp.json -o mcp.lock     # record the servers in an MCP client config
+skillshield verify .mcp.json --lock mcp.lock
 skillshield verify ./skills/ --rescan      # report new findings in added or changed files
 skillshield lock --folder my-agent/        # lock a folder with no SKILL.md as one unit
+skillshield lock ./skills/ --strict        # exit 1 if a skill fetches its instructions at run time
 skillshield --version
 ```
 
@@ -65,11 +68,16 @@ An [Agent Plugins](https://agent-plugins.org/) plugin, a folder with a `plugin.j
       "risk_level": {"current": "HIGH", "locked": "SAFE"}
     }
   },
-  "skillshield_version": {"current": "1.5.0", "locked": "1.4.0"}
+  "skillshield_version": {"current": "1.5.0", "locked": "1.4.0"},
+  "unlockable": []
 }
 ```
 
 `skills` lists only the skills with a change, and `declared` appears only when something the skill declares changed: `tools_added` and `tools_removed` list tool names, `name` and `description` give `locked` and `current` (`null` when the field is absent), and `severity` is `HIGH` when a tool was added. A lock written before SkillShield recorded `declared` is compared by its files only; lock again to record it. A skill found under another spelling of its locked path, through a symbolic link or in another case, is reported under the locked path. A newer SkillShield can give a skill another risk level with no file changed, because its rules changed; the text report then names both versions (`locked` is `null` in JSON if the lock does not record one), and running `skillshield lock` again after a review records the new level. The lock hashes raw bytes, so a checkout that rewrites line endings (Git's `core.autocrlf` on Windows) reports text files as changed; lock and verify on the same kind of checkout, or set line endings in `.gitattributes`.
+
+A skill that tells the agent to fetch rules, a prompt or instructions from a URL when it runs, and to follow them, can change what it does with none of its files changing, so a lock of its files would give false confidence. When a skill has that finding (the part of SG-006 that covers instructions fetched at run time), `lock` still records it, marks its entry `"lockable": false`, and prints a warning that names the skill and the file and line that fetch. A fetch that is only found decoded, such as one written in Base64 next to another SG-006 match, or one inside an archive, is named by its file alone. Add `--strict` to exit 1 when any skill is marked; the lock file is written either way. A download piped into a shell is SG-006 too, but it is not marked, and neither are the tools in a saved MCP listing.
+
+`verify` lists these skills at the end of every report, even when nothing changed, with the file and line; this never changes its exit code. The Action's job summary names them too, by skill. In JSON they are under `"unlockable"`, each with its `skill` and its `fetches` (`file`, up to five `line_numbers` and up to three `snippets`), and the list is empty when there are none. Plain `verify` reads every file again, so the list is what the skills hold now, whatever the lock says. `verify --rescan` reads only added and changed files, except that a skill the lock marks is read in full, so it is listed with its lines and dropped once it no longer fetches. A lock written before SkillShield recorded the mark has none, so `--rescan` then lists only a fetch in a file it read; lock again to record the marks.
 
 For a [saved MCP tool listing](mcp.md#check-for-changes-after-review), `lock` records the tool names and fingerprints in a separate `tools` map. Pass the next saved listing to `verify` to see which tools were added or removed and whose descriptions or input schemas changed.
 
@@ -233,7 +241,7 @@ This text has prompt injection and a URL but no file system access, so SG-011 do
 | `skillshield scan` on a directory | at least one file reaches `--fail-on` (HIGH by default) | the path does not exist, or any file cannot be read | 0 |
 | `skillshield scan --installed` | at least one file reaches `--fail-on` (HIGH by default) | any file or folder cannot be read (missing locations are skipped) | 0 |
 | `skillshield check` | there is at least one finding | | 0 |
-| `skillshield lock` | | the path does not exist, a directory holds no skills, a listing is invalid, or a file or directory in a skill cannot be read or scanned | 0 |
+| `skillshield lock` | with `--strict`, a skill fetches its instructions at run time (the lock is still written) | the path does not exist, a directory holds no skills, a listing is invalid, or a file or directory in a skill cannot be read or scanned | 0 |
 | `skillshield verify` | a file, a skill, a risk level or an MCP tool changed since the lock | a listing is invalid or the lock file is missing, cannot be read, is not valid JSON or has an unsupported `lock_version`; the path does not exist or holds no skills and none are locked under it, or it is inside a locked skill; or a file or directory in a skill cannot be read or scanned | 0 |
 | `skillshield verify --rescan` | a new finding reaches `--fail-on` | the same errors as `verify`, or an invalid ignore file | 0 |
 
@@ -249,7 +257,7 @@ skillshield scan --installed --format json
 skillshield scan --installed --format sarif
 ```
 
-SkillShield checks the standard skill locations for **Claude Code** (`~/.claude/skills/`, `.claude/skills/`, and `skills/` inside installed plugins under `~/.claude/plugins/`), **Codex** (`~/.agents/skills/`, `.agents/skills/` up to the repository root, `/etc/codex/skills/`, and `~/.codex/skills/`), **OpenCode** (`~/.config/opencode/skills/` and `.opencode/skills/`), and **OpenClaw** (`~/.openclaw/skills/` and `skills/`). Missing folders are skipped quietly, but a folder that exists and cannot be read is reported as `ERROR` so an incomplete scan can never look clean. Symlinked skill folders are followed with cycle protection, while directory symlinks inside a skill that point outside its own folder are skipped and listed (and each skill is capped at 1,000 files); files reachable from more than one location are deduplicated by resolved path. The scan runs fully offline with the same exit codes as a folder scan (`0` clean, `1` CRITICAL or HIGH, `2` unreadable file or folder, or invalid arguments).
+SkillShield checks the standard skill locations for **Claude Code** (`~/.claude/skills/`, `.claude/skills/`, and `skills/` inside installed plugins under `~/.claude/plugins/`), **Codex** (`~/.agents/skills/`, `.agents/skills/` up to the repository root, `/etc/codex/skills/`, and `~/.codex/skills/`), **OpenCode** (`~/.config/opencode/skills/` and `.opencode/skills/`), **OpenClaw** (`~/.openclaw/skills/` and `skills/`), and **Rovo CLI** (`~/.rovo/skills/`). Missing folders are skipped quietly, but a folder that exists and cannot be read is reported as `ERROR` so an incomplete scan can never look clean. Symlinked skill folders are followed with cycle protection, while directory symlinks inside a skill that point outside its own folder are skipped and listed (and each skill is capped at 1,000 files); files reachable from more than one location are deduplicated by resolved path. The scan runs fully offline with the same exit codes as a folder scan (`0` clean, `1` CRITICAL or HIGH, `2` unreadable file or folder, or invalid arguments).
 
 It also reads the rule, memory and instruction files those agents load into every session, at the places each agent's own documentation gives:
 

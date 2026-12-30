@@ -38,11 +38,12 @@ from skillshield.rules import Severity, _escape_control_characters
 from skillshield.sarif import report_to_sarif
 from skillshield.scanner import (
     COMPILED_PYTHON_EXTENSIONS,
+    LISTING_EXTENSIONS,
     SKILL_EXTENSIONS,
     SkillScanner,
     _dir_is_skipped,
     _is_agent_rule_file,
-    _is_shebang_script,
+    _is_extensionless_script,
     _is_tool_listing_file,
     _risk_level,
 )
@@ -89,9 +90,15 @@ def _display_path(path: Path, workspace: Path) -> str:
 
 def _scan_identity(path: Path) -> tuple[Path, str]:
     """Identity for deduplication: resolved target plus how the file is scanned."""
-    if path.suffix.lower() in COMPILED_PYTHON_EXTENSIONS:
+    suffix = path.suffix.lower()
+    if suffix in COMPILED_PYTHON_EXTENSIONS:
         return (_normalised(path), "compiled")
-    return (_normalised(path), archive_kind(path.name))
+    archive = archive_kind(path.name)
+    if archive:
+        return (_normalised(path), archive)
+    if suffix in LISTING_EXTENSIONS:
+        return (_normalised(path), f"listing{suffix}")
+    return (_normalised(path), "")
 
 
 def _is_scanned(path: Path, root: Path) -> bool:
@@ -114,7 +121,7 @@ def _is_scanned(path: Path, root: Path) -> bool:
         suffix in SKILL_EXTENSIONS
         or _is_agent_rule_file(path)
         or _is_tool_listing_file(path)
-        or _is_shebang_script(path)
+        or _is_extensionless_script(path, root)
     )
 
 
@@ -199,7 +206,10 @@ def _scan_paths(
             missing.append(raw)
             continue
         for f in files:
-            scanned.add(_scan_identity(f))
+            identity = _scan_identity(f)
+            if identity in scanned:
+                continue
+            scanned.add(identity)
             result = scanner.scan_file(f)
             # Name the file as it was submitted, not by the target of a symlink.
             display = p / f.relative_to(key) if directory else f
@@ -506,6 +516,7 @@ def _run_verify(env: dict[str, str], paths: list[str], workspace: Path, lock_fil
     # Use the lock's spelling of each skill so overlapping paths count it once.
     changes: dict[str, str] = {}
     details: dict[str, dict] = {}
+    unlockable: set[str] = set()
     errors = []
     for path in dict.fromkeys(paths):
         try:
@@ -522,6 +533,7 @@ def _run_verify(env: dict[str, str], paths: list[str], workspace: Path, lock_fil
         for name, diff in report["skills"].items():
             changes[name] = "Changed"
             details[name] = diff
+        unlockable.update(entry["skill"] for entry in report["unlockable"])
 
     count = len(changes)
     exit_code = 2 if errors else int(bool(count))
@@ -550,6 +562,12 @@ def _run_verify(env: dict[str, str], paths: list[str], workspace: Path, lock_fil
         lines.append(f"- ... and {count - MAX_FLAGGED_LISTED} more skill(s), not listed here")
     if omitted_files:
         lines.append(f"- ... and {omitted_files} more file(s), not listed here")
+    # Named on every run, changed or not: no lock covers instructions fetched at run time.
+    for name in sorted(unlockable)[:MAX_FLAGGED_LISTED]:
+        lines.append(f"- Cannot be locked: {_md_code(name)} fetches its instructions at run time")
+    if len(unlockable) > MAX_FLAGGED_LISTED:
+        more = len(unlockable) - MAX_FLAGGED_LISTED
+        lines.append(f"- ... and {more} more skill(s) that cannot be locked, not listed here")
     for error in errors[:MAX_ERRORS_LISTED]:
         lines.append(f"- Could not verify: {_md_code(error)}")
         print(f"::error::SkillShield: {_command_data(error)}")

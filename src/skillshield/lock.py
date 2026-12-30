@@ -1,4 +1,4 @@
-"""Lock skills or a saved MCP tool listing, and report what changed since."""
+"""Lock skills, a saved MCP tool listing or an MCP client config, and report what changed."""
 
 from __future__ import annotations
 
@@ -8,16 +8,29 @@ import os
 import re
 import secrets
 import stat
+from bisect import bisect_left
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from skillshield import __version__
+from skillshield.archives import is_archive, is_office_text, office_text, read_archive_file
 from skillshield.ci import _is_scanned, highest_level
 from skillshield.frontmatter import declared_tools, parse_frontmatter
 from skillshield.ignore import _FINGERPRINT_RE, IgnoreFile, finding_fingerprint
 from skillshield.mcp import parse_listing
+from skillshield.mcp_config import parse_config
 from skillshield.models import SkillScanResult
-from skillshield.scanner import COMPILED_PYTHON_EXTENSIONS, SkillScanner, _dir_is_skipped
+from skillshield.rules import RULE_RUG_PULL, _remote_instructions_spans
+from skillshield.scanner import (
+    COMPILED_PYTHON_EXTENSIONS,
+    SkillScanner,
+    _dir_is_skipped,
+    _is_text_member,
+    _member_encoding,
+    _prepare_views,
+    _read_text,
+    decode_text,
+)
 
 LOCK_VERSION = 1
 SKILL_FILE = "SKILL.md"
@@ -202,6 +215,101 @@ def _scan_files(
     return files, results
 
 
+def _is_runtime_fetch(snippet: str) -> bool:
+    # Read the way the scanner read it, so a fetch spelled with hidden or lookalike
+    # characters is recognised in the snippet that shows it as written.
+    return any(_remote_instructions_spans(view.text) for view in _prepare_views(snippet))
+
+
+def _spans_in_text(text: str) -> list[tuple[str, int]]:
+    """Each fetch in a text, as the scanner reads it, with the line where it starts."""
+    found = []
+    # Two views of one text can both show the same fetch, which is still one fetch.
+    seen: set[tuple[str, int]] = set()
+    for view in _prepare_views(text):
+        spans = _remote_instructions_spans(view.text)
+        if not spans:
+            continue
+        # Found once, so a text with many fetches is not counted through for each.
+        newlines = [m.start() for m in re.finditer("\n", view.text)]
+        for start, end in spans:
+            entry = (view.text[start:end], bisect_left(newlines, start) + 1)
+            if entry not in seen:
+                seen.add(entry)
+                found.append(entry)
+    return found
+
+
+def _fetches_in_archive(path: Path) -> list[str]:
+    """The fetches in the members of an archive that the scanner reads, naming each member."""
+    try:
+        contents = read_archive_file(path)
+    except OSError:
+        return []
+    snippets = []
+    for member in contents.members:
+        inner = PurePosixPath(member.name)
+        office = is_office_text(member)
+        if inner.suffix.lower() in COMPILED_PYTHON_EXTENSIONS or not (
+            office or _is_text_member(inner, member.data)
+        ):
+            continue
+        text = decode_text(member.data, _member_encoding(member.data))
+        if office:
+            text = office_text(member.name, text)
+        snippets += [f"{path.name}!{member.path}: {s}" for s, _ in _spans_in_text(text)]
+    return snippets
+
+
+def _fetches_in_text(path: Path) -> tuple[list[str], set[int]]:
+    """The fetches written in a file, and for a text file the lines where they start.
+
+    A member of an archive has no line in the archive, and compiled Python has no text.
+    """
+    if path.suffix.lower() in COMPILED_PYTHON_EXTENSIONS:
+        return [], set()
+    if is_archive(path.name):
+        return _fetches_in_archive(path), set()
+    try:
+        found = _spans_in_text(_read_text(path))
+    except (OSError, ValueError):
+        return [], set()
+    return [snippet for snippet, _ in found], {line for _, line in found}
+
+
+def _runtime_fetches(skill: Path, results: dict[str, SkillScanResult]) -> list[dict]:
+    """Where a skill tells the agent to fetch instructions at run time and follow them.
+
+    These are the SG-006 matches for instructions read from a URL (#52), not its other
+    matches, such as a download piped into a shell. What such a skill does depends on a
+    page that is not one of its files, so hashing its files cannot show that it changed.
+    """
+    fetches = []
+    for key, result in sorted(results.items()):
+        for finding in result.findings:
+            if finding.rule_id != RULE_RUG_PULL.id:
+                continue
+            # A finding with many matches shows only the first of them, and its lines
+            # cover its other matches too, so the file is read again for both. The
+            # snippets still tell of a fetch the file does not show as written: one
+            # that was decoded.
+            shown = [s for s in finding.snippets if _is_runtime_fetch(s)]
+            written, lines = _fetches_in_text(skill / key)
+            if not (shown or written):
+                continue
+            if not written and len(shown) == len(finding.snippets) and not is_archive(key):
+                # Only decoded fetches, and nothing else matched: the finding's lines are theirs.
+                lines = set(finding.line_numbers)
+            fetches.append(
+                {
+                    "file": key,
+                    "line_numbers": sorted(lines)[:5],
+                    "snippets": (shown or written)[:3],
+                }
+            )
+    return fetches
+
+
 def lock_skill(
     skill: Path,
     scanner: SkillScanner,
@@ -209,11 +317,14 @@ def lock_skill(
     *,
     allow_incomplete_domains: bool = False,
     incomplete: list[str] | None = None,
+    fetches: list[dict] | None = None,
 ) -> dict:
     """Record hashes, risk and finding fingerprints relative to one skill.
 
     The risk level comes from scanning the recorded files, and the files they link to,
-    as scan does. What a scan limit left out is added to incomplete.
+    as scan does. What a scan limit left out is added to incomplete. A skill that
+    fetches its instructions at run time is still recorded, but marked "lockable": false,
+    and the places that fetch are added to fetches.
     """
     from skillshield.scanner import _LISTING_URL_DECODE_WARNING
 
@@ -259,6 +370,11 @@ def lock_skill(
     declared = read_declared(skill)
     if declared is not None:
         entry["declared"] = declared
+    found = _runtime_fetches(skill, results)
+    if found:
+        entry["lockable"] = False
+        if fetches is not None:
+            fetches += found
     return entry
 
 
@@ -287,26 +403,33 @@ def build_lock(
     *,
     allow_incomplete_domains: bool = False,
     incomplete: list[str] | None = None,
+    unlockable: list[dict] | None = None,
 ) -> dict:
     """The lock for the given skills, with paths relative to the lock file.
 
     A path in folders was locked with --folder: it is one unit whether or not it
     holds a SKILL.md, and its entry says so, so verify treats it the same way.
+    Each skill marked "lockable": false is added to unlockable, with the places
+    where it fetches its instructions.
     """
     scanner = SkillScanner()
     exclude = _lock_identity(lock_file)
     entries = {}
     for skill in skills:
         key = _skill_key(skill, lock_file)
+        fetches: list[dict] = []
         entries[key] = lock_skill(
             skill,
             scanner,
             exclude,
             allow_incomplete_domains=allow_incomplete_domains,
             incomplete=incomplete,
+            fetches=fetches,
         )
         if skill in folders:
             entries[key]["folder"] = True
+        if fetches and unlockable is not None:
+            unlockable.append({"skill": key, "fetches": fetches})
     return {
         "lock_version": LOCK_VERSION,
         "skillshield_version": __version__,
@@ -391,6 +514,77 @@ def _compare_tools(old: dict, new: dict) -> dict:
     return {"changed": bool(changes), "tools": changes}
 
 
+# The parts of a server entry kept only as fingerprints, because any of them can hold a secret.
+_SERVER_HASHES = ("command", "args", "url", "settings")
+_SERVER_NAMES = ("env", "headers", "packages")
+# A change to one of these runs or contacts something that was not reviewed.
+_SERVER_HIGH = frozenset({"command", "args", "url"})
+
+
+def build_server_lock(target: Path) -> dict:
+    """Record what each server in an MCP client config runs or connects to.
+
+    Commands, arguments, URLs and other settings are kept as fingerprints. Environment
+    variables and headers are kept by name only, so a new value is not a change.
+    """
+    if not stat.S_ISREG(target.stat().st_mode):
+        raise LockError(f"{target} is not a regular file")
+    try:
+        config = parse_config(target.read_text(encoding="utf-8"))
+        if config is None:
+            raise LockError(f"{target} is not an MCP client config")
+        servers = {}
+        for name, server in config.items():
+            entry: dict = {part: _fingerprint(getattr(server, part)) for part in _SERVER_HASHES}
+            entry.update({part: getattr(server, part) for part in _SERVER_NAMES})
+            servers[name] = {"fingerprint": _fingerprint([name, entry]), **entry}
+    except (ValueError, RecursionError) as exc:
+        raise LockError(f"could not read MCP client config {target}: {exc}") from exc
+    return {
+        "lock_version": LOCK_VERSION,
+        "skillshield_version": __version__,
+        "locked_at": _now(),
+        "servers": servers,
+    }
+
+
+def _is_server_entry(name: str, entry: object) -> bool:
+    if not name.strip() or not isinstance(entry, dict):
+        return False
+    rest = {key: value for key, value in entry.items() if key != "fingerprint"}
+    return (
+        rest.keys() == {*_SERVER_HASHES, *_SERVER_NAMES}
+        and all(isinstance(rest[part], str) for part in _SERVER_HASHES)
+        and all(
+            isinstance(rest[part], list) and all(isinstance(item, str) for item in rest[part])
+            for part in _SERVER_NAMES
+        )
+        and entry.get("fingerprint") == _fingerprint([name, rest])
+    )
+
+
+def _compare_servers(old: dict, new: dict) -> dict:
+    changes: dict[str, dict] = {}
+    for name in sorted(old.keys() | new.keys()):
+        if name not in old:
+            changes[name] = {"change": "added", "severity": "HIGH"}
+        elif name not in new:
+            changes[name] = {"change": "removed", "severity": "MEDIUM"}
+        elif old[name]["fingerprint"] != new[name]["fingerprint"]:
+            before, after = old[name], new[name]
+            compared = (*_SERVER_HASHES, "env", "headers")
+            parts = [part for part in compared if before[part] != after[part]]
+            changes[name] = {
+                "change": "changed",
+                "parts": parts,
+                "severity": "HIGH" if _SERVER_HIGH.intersection(parts) else "MEDIUM",
+            }
+            for part in _SERVER_NAMES:
+                if before[part] != after[part]:
+                    changes[name][part] = {"locked": before[part], "current": after[part]}
+    return {"changed": bool(changes), "servers": changes}
+
+
 def _is_skill_entry(entry: object) -> bool:
     return (
         isinstance(entry, dict)
@@ -405,6 +599,7 @@ def _is_skill_entry(entry: object) -> bool:
         )
         # type() and not isinstance(), because JSON 1 is not a folder mark.
         and type(entry.get("folder", False)) is bool
+        and type(entry.get("lockable", True)) is bool
         and (
             "domains" not in entry
             or (
@@ -447,6 +642,15 @@ def read_lock(lock_file: Path) -> dict:
             or not all(_is_tool_entry(name, entry) for name, entry in tools.items())
         ):
             raise LockError(f"{lock_file} is not a skillshield tool lock file")
+        return data
+    if "servers" in data:
+        servers = data["servers"]
+        if (
+            "skills" in data
+            or not isinstance(servers, dict)
+            or not all(_is_server_entry(name, entry) for name, entry in servers.items())
+        ):
+            raise LockError(f"{lock_file} is not a skillshield server lock file")
         return data
     skills = data.get("skills")
     if (
@@ -647,8 +851,15 @@ def _new_findings(
     locked: dict,
     ignore: IgnoreFile | None,
     manifest_hashes: dict[Path, str],
+    unlockable: list[dict],
 ) -> list[dict]:
-    """Compare fingerprints within each skill, using the ignore file's own base for acceptance."""
+    """Compare fingerprints within each skill, using the ignore file's own base for acceptance.
+
+    Only added and changed files are scanned, except in a skill the lock marks
+    "lockable": false: that one is read in full, so unlockable says where it fetches
+    now, and leaves it out once it no longer does. Any other skill is added to
+    unlockable when a file scanned now fetches.
+    """
     scanner = SkillScanner()
     exclude = _lock_identity(lock_file)
     findings = []
@@ -663,6 +874,14 @@ def _new_findings(
             previous=previous.get("files", {}),
             manifest_hashes=manifest_hashes,
         )
+        # Before the ignore file is applied: accepting the finding does not make the
+        # skill's instructions any more fixed.
+        fetched_in = results
+        if previous.get("lockable") is False:
+            _, fetched_in = _scan_files(skill, scanner, exclude, manifest_hashes=manifest_hashes)
+        fetches = _runtime_fetches(skill, fetched_in)
+        if fetches:
+            unlockable.append({"skill": key, "fetches": fetches})
         for path, result in sorted(results.items()):
             if ignore is not None:
                 try:
@@ -690,17 +909,22 @@ def _new_findings(
 def verify(
     target: Path, lock_file: Path, *, rescan: bool = False, ignore: IgnoreFile | None = None
 ) -> dict:
-    """Compare a saved MCP listing or the skills under target with lock_file, or return
-    just the new findings in the skills in rescan mode.
+    """Compare a saved MCP listing, an MCP client config or the skills under target with
+    lock_file, or return just the new findings in the skills in rescan mode.
 
     Only locked skills under target are compared, so verifying one skill of a
-    locked folder does not report the others as missing.
+    locked folder does not report the others as missing. For skills, the report also
+    lists the ones that fetch their instructions at run time, under "unlockable".
     """
     locked = read_lock(lock_file)
     if "tools" in locked:
         if rescan:
             raise LockError(f"{lock_file} locks a tool listing; --rescan reads locked skills")
         return _compare_tools(locked["tools"], build_tool_lock(target)["tools"])
+    if "servers" in locked:
+        if rescan:
+            raise LockError(f"{lock_file} locks MCP servers; --rescan reads locked skills")
+        return _compare_servers(locked["servers"], build_server_lock(target)["servers"])
     lock_dir = os.path.dirname(os.path.abspath(lock_file))
     paths = {key: os.path.abspath(os.path.join(lock_dir, key)) for key in locked["skills"]}
     root = os.path.abspath(target)
@@ -731,13 +955,24 @@ def verify(
         if not target.exists():
             raise LockError(f"{target} not found")
         raise LockError(f"no skills found in {target}, and {lock_file} has none under it")
+    unlockable: list[dict] = []
     if rescan:
         report = {
-            "new_findings": _new_findings(skills, lock_file, in_target, ignore, manifest_hashes)
+            "new_findings": _new_findings(
+                skills, lock_file, in_target, ignore, manifest_hashes, unlockable
+            )
         }
     else:
-        current = build_lock(skills, lock_file, frozenset(folders), allow_incomplete_domains=True)
+        current = build_lock(
+            skills,
+            lock_file,
+            frozenset(folders),
+            allow_incomplete_domains=True,
+            unlockable=unlockable,
+        )
         report = compare_locks({"skills": in_target}, current)
+    # Listed in every report, changed or not, so a skill no lock can cover is not forgotten.
+    report["unlockable"] = unlockable
     report["skillshield_version"] = {
         "current": __version__,
         "locked": locked.get("skillshield_version"),

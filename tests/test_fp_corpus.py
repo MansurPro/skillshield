@@ -1,11 +1,13 @@
 """The false-positive benchmark's corpus runner, on local folders only: no network (#70)."""
 
 import json
+from collections import Counter
 
 import pytest
 
 from scripts.fp_benchmark import (
     CORPUS_FILE,
+    REVIEWS_FILE,
     Review,
     inventory,
     load_assessments,
@@ -118,6 +120,27 @@ def test_missing_reviews_file_means_no_verdicts(tmp_path):
     assert load_reviews(tmp_path / "none.json") == {}
     assert load_skill_labels(tmp_path / "none.json") == {}
     assert load_assessments(tmp_path / "none.json") == ({}, {})
+
+
+def test_checked_in_sg022_review_cohort():
+    # The reviewed cohort is tied to the pinned corpus, not independent skill labels.
+    reviews, labels = load_assessments()
+    assert REVIEWS_FILE.is_file(), "The checked-in review document is missing"
+    rows = json.loads(REVIEWS_FILE.read_text(encoding="utf-8"))["reviews"]
+    keys = {(row["skill_id"], row["path"], row["rule_id"]) for row in rows}
+    assert len(keys) == len(rows), "Duplicate review identity"
+    assert len(keys) == 41
+    assert len(reviews) == 23
+    assert keys == {
+        (skill_id, path, rule_id)
+        for skill_id, findings in reviews.items()
+        for path, rule_id in findings
+    }
+    assert {rule_id for _, _, rule_id in keys} == {"SG-022"}
+    assert Counter(
+        review.verdict for findings in reviews.values() for review in findings.values()
+    ) == {"valid": 34, "unresolved": 7}
+    assert not labels
 
 
 def test_markdown_summary_is_dated_and_lists_the_rates(tmp_path):

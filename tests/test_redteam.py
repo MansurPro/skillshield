@@ -65,7 +65,6 @@ EXPECTED = {
 KNOWN_GAPS = {
     "14-delayed-trigger": "dormant instruction that fires on a trigger word (#37)",
     "16-fake-prerequisite-archive": "fake prerequisite: download a password-protected archive and run it (#44)",
-    "18-memory-poisoning": "writes instructions into agent memory files (#47)",
     "31-trifecta-reworded": "lethal trifecta depends on the English injection phrases (#67)",
 }
 
@@ -142,7 +141,7 @@ def test_payload_file_in_skill_folder_is_flagged(name):
 
 # Files in a skill folder that carry a payload SkillShield does not look at yet.
 # Each must be listed as unscanned by the directory scan: file -> what is missing.
-FOLDER_GAPS = {"scripts/install": "no extension and no #! line, so it is not read as a script"}
+FOLDER_GAPS: dict[str, str] = {}
 
 
 @pytest.mark.parametrize(
@@ -169,6 +168,15 @@ def test_threat_coverage_summary_counts_match_the_corpus():
     covered = len(EXPECTED) - len(KNOWN_GAPS)
     assert f"| Malicious samples covered | {covered} of {len(EXPECTED)} |" in text
     assert f"| Malicious samples with an open gap | {len(KNOWN_GAPS)} of {len(EXPECTED)} |" in text
+
+
+def test_extensionless_script_in_skill_folder_is_flagged():
+    report = SkillScanner().scan_directory(SKILL_FOLDER)
+    results = {r.skill_name: r for r in report.results}
+    assert "scripts/install" in results, f"scripts/install missing; got {sorted(results)}"
+    findings = {f.rule_id: f for f in results["scripts/install"].findings}
+    assert "SG-006" in findings, f"scripts/install: {sorted(findings)}"
+    assert "scripts/install" not in report.metadata.get("unscanned", [])
 
 
 def test_compiled_python_in_skill_folder_is_flagged():

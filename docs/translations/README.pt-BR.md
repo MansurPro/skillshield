@@ -62,7 +62,7 @@ Uma skill de agente é um arquivo de instruções ou código que um agente de IA
 - O estudo ToxicSkills da Snyk escaneou 3.984 skills do ClawHub e do skills.sh. 534 skills (13,4%) tinham pelo menos um problema crítico. 1.467 skills tinham pelo menos um problema de segurança. A Snyk confirmou 76 payloads maliciosos. [[2]](#fontes)
 - O OWASP Agentic Skills Top 10 lista Malicious Skills como AST01 e Supply Chain Compromise como AST02. [[3]](#fontes)
 
-O skillshield verifica esses padrões com 51 regras, 8 delas para respostas de servidores MCP salvas como arquivos `.json` ou `.jsonl`, 1 para agent cards A2A salvos e 1 que compara as listagens MCP escaneadas juntas. Roda localmente e não precisa de acesso à rede.
+O skillshield verifica esses padrões com 52 regras, 8 delas para respostas de servidores MCP salvas como arquivos `.json` ou `.jsonl`, 1 para agent cards A2A salvos e 1 que compara as listagens MCP escaneadas juntas. Roda localmente e não precisa de acesso à rede.
 
 ## Instalação
 
@@ -138,7 +138,7 @@ Na linha de comando, o SkillShield só lê o arquivo que você nomear com `--ign
 
 ## O que ele detecta
 
-51 regras. SG-101 a SG-108 leem respostas de servidores MCP salvas como arquivos `.json` ou `.jsonl`, SG-109 um agent card A2A salvo, e SG-110 compara os nomes de ferramentas das listagens MCP escaneadas juntas ([servidores MCP](../mcp.md)). O resto lê os arquivos que um scan abre, como descrito abaixo da tabela:
+52 regras. SG-101 a SG-108 leem respostas de servidores MCP salvas como arquivos `.json` ou `.jsonl`, SG-109 um agent card A2A salvo, e SG-110 compara os nomes de ferramentas das listagens MCP escaneadas juntas ([servidores MCP](../mcp.md)). O resto lê os arquivos que um scan abre, como descrito abaixo da tabela:
 
 | Regra | Severidade | Nome | OWASP MCP | ATLAS |
 |---|---|---|---|---|
@@ -183,6 +183,7 @@ Na linha de comando, o SkillShield só lê o arquivo que você nomear com `--ign
 | SG-039 | HIGH | Instrução para um Produto de Agente | MCP03 | AML.T0051.001 |
 | SG-040 | HIGH | Serviço, Tarefa Agendada ou Item de Login | — | AML.T0142 |
 | SG-041 | HIGH | Arquivo Compactado Protegido por Senha | MCP04 | — |
+| SG-042 | HIGH | Escrita na Memória ou Configuração do Agente | MCP03 | AML.T0051.001 |
 | SG-101 | HIGH | Autenticação de Servidor Insegura | MCP01, MCP07 | AML.T0055, AML.T0132 |
 | SG-102 | HIGH | Permissões de Ferramenta Amplas Demais | MCP02 | — |
 | SG-103 | HIGH | Parâmetro de Caminho Sem Restrição | MCP05 | — |

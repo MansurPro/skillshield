@@ -39,7 +39,7 @@ def test_each_part_from_a_different_server_names_what_to_drop():
     assert found(config(db=POSTGRES, web=FETCH, gh=GITHUB, other=UNKNOWN)) == [
         "private data: 'db', 'gh'",
         "untrusted content: 'web', 'gh'",
-        "public write path: only 'gh' (drop it or set GITHUB_READ_ONLY to 1)",
+        "public write path: only 'gh' (drop it or set -e GITHUB_READ_ONLY=1)",
     ]
     assert found(config(db=POSTGRES, web=BROWSER)) == [
         "private data: only 'db' (drop it)",
@@ -49,7 +49,7 @@ def test_each_part_from_a_different_server_names_what_to_drop():
 
 
 def test_github_alone_supplies_all_three():
-    assert "only 'gh' (drop it or set GITHUB_READ_ONLY to 1)" in found(config(gh=GITHUB))[2]
+    assert "only 'gh' (drop it or set -e GITHUB_READ_ONLY=1)" in found(config(gh=GITHUB))[2]
     # The hosted server reads a header, not the variable.
     assert "only 'gh' (drop it or set X-MCP-Readonly to 1)" in found(config(gh=HOSTED))[2]
 
@@ -66,6 +66,39 @@ def test_github_alone_supplies_all_three():
 )
 def test_two_of_the_three_are_left_alone(servers):
     assert found(config(**servers)) == []
+
+
+@pytest.mark.parametrize(
+    "command, args, advice, followed",
+    [
+        ("github-mcp-server", ["stdio"], "GITHUB_READ_ONLY to 1", {"GITHUB_READ_ONLY": "1"}),
+        ("github-mcp-server", ["--read-only=false"], "--read-only", ["--read-only"]),
+        (
+            "docker",
+            ["run", "ghcr.io/github/github-mcp-server"],
+            "-e GITHUB_READ_ONLY=1",
+            ["run", "-e", "GITHUB_READ_ONLY=1", "ghcr.io/github/github-mcp-server"],
+        ),
+        (
+            "npx",
+            ["@zereight/mcp-gitlab", "--permission-mode=full"],
+            "--permission-mode=readonly",
+            ["@zereight/mcp-gitlab", "--permission-mode=readonly"],
+        ),
+        ("uvx", ["workspace-mcp"], "--read-only", ["workspace-mcp", "--read-only"]),
+        (
+            "npx",
+            ["mcp-remote", "https://api.githubcopilot.com/mcp/", ""],
+            "X-MCP-Readonly to 1",
+            ["mcp-remote", "https://api.githubcopilot.com/mcp/", "--header", "X-MCP-Readonly: 1"],
+        ),
+    ],
+)
+def test_the_advice_fits_the_launch_and_clears_the_finding(command, args, advice, followed):
+    server = {"command": command, "args": args}
+    assert found(config(s=server))[2].endswith(f"(drop it or set {advice})")
+    server["env" if isinstance(followed, dict) else "args"] = followed
+    assert found(config(s=server)) == []
 
 
 HOSTED = {"type": "http", "url": "https://api.githubcopilot.com/mcp/"}

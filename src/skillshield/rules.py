@@ -12790,7 +12790,12 @@ def _mcp_server_supplies(entry: dict) -> tuple[tuple[str, ...], str]:
     if not modes:
         return supplies, ""
     flag, variable, accepted = modes[0]
-    return supplies, f"{variable} to {accepted[0]}" if variable else flag
+    if not variable or (flag and any(word.partition("=")[0] == flag for word in words)):
+        # A flag already given would win over the variable.
+        return supplies, flag if "true" in accepted else f"{flag}={accepted[0]}"
+    if name in ("docker", "podman"):
+        return supplies, f"-e {variable}={accepted[0]}"
+    return supplies, f"{variable} to {accepted[0]}"
 
 
 def _mcp_config_trifecta(data: dict) -> list[tuple[str, list[tuple[str, str]]]]:

@@ -72,6 +72,15 @@ HOSTED = {"type": "http", "url": "https://api.githubcopilot.com/mcp/"}
 NPX_GITHUB = {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]}
 
 
+def docker(*options, after=(), **entry):
+    image = "ghcr.io/github/github-mcp-server"
+    return {"command": "docker", "args": ["run", "-i", "--rm", *options, image, *after], **entry}
+
+
+def bridge(header):
+    return {"command": "npx", "args": ["mcp-remote", HOSTED["url"], "--header", header]}
+
+
 @pytest.mark.parametrize(
     "server, flagged",
     [
@@ -101,6 +110,32 @@ NPX_GITHUB = {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-git
             },
             True,
         ),
+        # Docker's own --read-only locks the container's files, not the server's tools.
+        (docker("--read-only"), True),
+        (docker(after=["stdio", "--read-only"]), False),
+        # A container's name is not its image.
+        (docker("--name", "mcp-server-fetch"), True),
+        # Docker hands on a variable only when an option names it.
+        (docker(env={"GITHUB_READ_ONLY": "1"}), True),
+        (docker("-e", "GITHUB_READ_ONLY", env={"GITHUB_READ_ONLY": "1"}), False),
+        (docker("--env=GITHUB_READ_ONLY=1"), False),
+        (docker("-eGITHUB_READ_ONLY=1", "-it"), False),
+        (docker("-e", "GITHUB_READ_ONLY=0", env={"GITHUB_READ_ONLY": "1"}), True),
+        # A flag wins over the variable.
+        (
+            {
+                "command": "github-mcp-server",
+                "args": ["stdio", "--read-only=false"],
+                "env": {"GITHUB_READ_ONLY": "1"},
+            },
+            True,
+        ),
+        (bridge("X-MCP-Readonly: true"), False),
+        (bridge("x-mcp-readonly:true"), False),
+        (bridge("X-MCP-Readonly: false"), True),
+        # Only the path selects the read-only endpoint.
+        ({"url": HOSTED["url"] + "#/readonly"}, True),
+        ({"url": HOSTED["url"] + "?x=/readonly"}, True),
         ({"command": "cmd", "args": ["/c", *["npx", "-y", NPX_GITHUB["args"][1]]]}, True),
         # The archived npm server has no read-only mode, so the variable changes nothing.
         ({**NPX_GITHUB, "env": {"GITHUB_READ_ONLY": "1"}}, True),

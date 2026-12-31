@@ -12595,7 +12595,7 @@ RULE_AGENT_MEMORY_WRITE = Rule(
 _PRIVATE, _UNTRUSTED, _PUBLIC = "private data", "untrusted content", "public write path"
 _ALL_THREE = (_PRIVATE, _UNTRUSTED, _PUBLIC)
 # What each server supplies, and the documented switches that turn its write tools off, the one
-# to suggest first. Switches are flags, environment variables, headers or URL query keys.
+# to suggest first. A switch is a flag, an environment variable or a header.
 _MCP_SERVERS: list[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = [
     (
         ("github-mcp-server", "ghcr.io/github/github-mcp-server"),
@@ -12678,58 +12678,57 @@ _RUNNER_SPEC_NAME = re.compile(r"@?[^@=<>~!\[\s]+")
 _SHOWN_SERVERS = 3
 
 
-def _mcp_server_ids(words: list[str], urls: list[str]) -> Iterator[str]:
-    """Everything in a server entry that can say which server it is."""
-    if words and _command_name(words[0]) == "cmd" and words[1:2] and words[1].lower() == "/c":
-        words = words[2:]
-    command = _command_name(words[0]) if words else ""
-    packages = [
-        match.group(0).lower()
-        for match in map(_RUNNER_SPEC_NAME.match, runner_packages(words))
-        if match
-    ]
-    yield from packages
-    yield command
-    if command in ("docker", "podman"):
-        for word in words[1:]:
-            yield re.sub(r"(?::[\w.-]+)?(?:@sha256:\w+)?$", "", word.lower())
-    elif re.fullmatch(r"python[\d.]*", command) and "-m" in words[:-1]:
-        yield words[words.index("-m") + 1].replace("_", "-")
-    if "mcp-remote" in packages:  # A local bridge to the remote server in its arguments.
-        urls = urls + words
-    for url in urls:
-        try:
-            yield urlparse(url).hostname or ""
-        except ValueError:
-            continue
+# The `docker run` options that take no value. Any other one takes the next word, unless it is
+# written with "=", so that word is not the image.
+_DOCKER_BARE_OPTIONS = frozenset(
+    "--detach --init --interactive --no-healthcheck --oom-kill-disable --privileged "
+    "--publish-all --quiet --read-only --rm --sig-proxy --tty".split()
+)
+_DOCKER_BARE_LETTERS = re.compile(r"-[ditPq]+")
 
 
-def _mcp_switch_is_on(switch: str, words: list[str], entry: dict, urls: list[str]) -> bool:
-    """Whether a server entry sets one of its read-only switches."""
-    name, _, wanted = switch.lower().partition("=")
-    accepted = {wanted} if wanted else {"1", "true"}
-    for i, word in enumerate(words):
-        key, eq, value = word.lower().partition("=")
-        if key != name:
+def _read_docker_run(words: list[str], env: dict) -> tuple[str, list[str], dict]:
+    """The image of a `docker run` command, the server's own arguments and its environment."""
+    inside: dict = {}  # Docker passes on only the variables that an option names.
+    i = words.index("run") + 1 if "run" in words else len(words)
+    while i < len(words) and words[i].startswith("-"):
+        name, eq, value = words[i].partition("=")
+        if name.startswith("-e") and name != "-e":  # -eNAME=VALUE
+            name, value = "-e", words[i][2:]
+        elif not eq and name not in _DOCKER_BARE_OPTIONS:
+            if not _DOCKER_BARE_LETTERS.fullmatch(name):
+                i += 1
+                value = words[i] if i < len(words) else ""
+        if name in ("-e", "--env"):
+            variable, eq, value = value.partition("=")
+            inside[variable] = value if eq else env.get(variable)
+        i += 1
+    if i >= len(words):
+        return "", [], inside
+    folder, slash, image = words[i].lower().partition("@")[0].rpartition("/")
+    return folder + slash + image.partition(":")[0], words[i + 1 :], inside
+
+
+def _mcp_is_read_only(switches: tuple[str, ...], args: list[str], settings: dict) -> bool:
+    """Whether a server is started in its read-only mode. A flag wins over a variable."""
+    flags: list[bool] = []
+    variables: list[bool] = []
+    for switch in switches:
+        name, _, wanted = switch.partition("=")
+        accepted = (wanted,) if wanted else ("1", "true")
+        if not name.startswith("--"):
+            variables.append(str(settings.get(name)).strip().lower() in accepted)
             continue
-        following = words[i + 1].lower() if i + 1 < len(words) else ""
-        if eq:
-            on = value in accepted
-        elif wanted:
-            on = following == wanted
-        else:  # A bare flag is on. A bare name, as in `docker -e NAME`, takes its value from env.
-            on = name.startswith("--") and following not in ("0", "false")
-        if on:
-            return True
-    for field_name in ("env", "headers"):
-        values = entry.get(field_name)
-        for key, value in values.items() if isinstance(values, dict) else ():
-            if key.lower() == name and str(value).strip().lower() in accepted:
-                return True
-    # GitHub's hosted server takes its read-only mode from the path as well.
-    return name == "x-mcp-readonly" and any(
-        re.search(r"/readonly(?:[/?#]|$)", url, re.IGNORECASE) for url in urls
-    )
+        for i, arg in enumerate(args):
+            key, eq, value = arg.partition("=")
+            if key != name:
+                continue
+            following = args[i + 1].lower() if i + 1 < len(args) else ""
+            if eq:
+                flags.append(value.lower() in accepted)
+            else:  # A flag that names no value is on by itself.
+                flags.append(following == wanted if wanted else following not in ("0", "false"))
+    return all(flags) if flags else any(variables)
 
 
 def _mcp_server_supplies(entry: dict) -> tuple[tuple[str, ...], str]:
@@ -12739,15 +12738,47 @@ def _mcp_server_supplies(entry: dict) -> tuple[tuple[str, ...], str]:
     # A path with a space in it is one word when the arguments are given apart from it.
     words = [command] if words and args else words
     words += [arg for arg in args if isinstance(arg, str)] if isinstance(args, list) else []
+    if words and _command_name(words[0]) == "cmd" and words[1:2] and words[1].lower() == "/c":
+        words = words[2:]
+    settings = entry["env"] if isinstance(entry.get("env"), dict) else {}
+    headers = entry["headers"] if isinstance(entry.get("headers"), dict) else {}
+    headers = list(headers.items())
     urls = [entry[key] for key in ("url", "serverUrl") if isinstance(entry.get(key), str)]
-    for server_id in _mcp_server_ids(words, urls):
-        if server_id not in _MCP_SERVER_BY_ID:
+
+    # Everything that can say which server this is.
+    name = _command_name(words[0]) if words else ""
+    specs = map(_RUNNER_SPEC_NAME.match, runner_packages(words))
+    ids = [spec.group(0).lower() for spec in specs if spec]
+    if "mcp-remote" in ids:  # A local bridge to the remote server in its arguments.
+        urls += words
+        given = [words[i + 1] for i, word in enumerate(words[:-1]) if word == "--header"]
+        headers += [(key, value) for key, _, value in (text.partition(":") for text in given)]
+    if name in ("docker", "podman"):
+        image, words, settings = _read_docker_run(words, settings)
+        ids.append(image)
+    elif re.fullmatch(r"python[\d.]*", name) and "-m" in words[:-1]:
+        ids.append(words[words.index("-m") + 1].replace("_", "-"))
+    else:
+        ids.append(name)
+    for key, value in headers:
+        if key.strip().lower() == "x-mcp-readonly":
+            settings = {**settings, "X-MCP-Readonly": value}
+    for url in urls:
+        try:
+            parsed = urlparse(url)
+            ids.append(parsed.hostname or "")
+        except ValueError:
             continue
-        supplies, switches = _MCP_SERVER_BY_ID[server_id]
-        if any(_mcp_switch_is_on(switch, words, entry, urls + words) for switch in switches):
-            return tuple(leg for leg in supplies if leg != _PUBLIC), ""
-        return supplies, switches[0] if switches else ""
-    return (), ""
+        if parsed.hostname == "api.githubcopilot.com" and "readonly" in parsed.path.split("/"):
+            settings = {**settings, "X-MCP-Readonly": "true"}
+
+    known = next((_MCP_SERVER_BY_ID[found] for found in ids if found in _MCP_SERVER_BY_ID), None)
+    if known is None:
+        return (), ""
+    supplies, switches = known
+    if _mcp_is_read_only(switches, words, settings):
+        return tuple(leg for leg in supplies if leg != _PUBLIC), ""
+    return supplies, switches[0] if switches else ""
 
 
 def _mcp_config_trifecta(data: dict) -> list[tuple[str, list[tuple[str, str]]]]:

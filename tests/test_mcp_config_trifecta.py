@@ -39,7 +39,7 @@ def test_each_part_from_a_different_server_names_what_to_drop():
     assert found(config(db=POSTGRES, web=FETCH, gh=GITHUB, other=UNKNOWN)) == [
         "private data: 'db', 'gh'",
         "untrusted content: 'web', 'gh'",
-        "public write path: only 'gh' (drop it or set GITHUB_READ_ONLY=1)",
+        "public write path: only 'gh' (drop it or set GITHUB_READ_ONLY to 1)",
     ]
     assert found(config(db=POSTGRES, web=BROWSER)) == [
         "private data: only 'db' (drop it)",
@@ -49,9 +49,9 @@ def test_each_part_from_a_different_server_names_what_to_drop():
 
 
 def test_github_alone_supplies_all_three():
-    assert "only 'gh' (drop it or set GITHUB_READ_ONLY=1)" in found(config(gh=GITHUB))[2]
+    assert "only 'gh' (drop it or set GITHUB_READ_ONLY to 1)" in found(config(gh=GITHUB))[2]
     # The hosted server reads a header, not the variable.
-    assert "only 'gh' (drop it or set X-MCP-Readonly)" in found(config(gh=HOSTED))[2]
+    assert "only 'gh' (drop it or set X-MCP-Readonly to 1)" in found(config(gh=HOSTED))[2]
 
 
 @pytest.mark.parametrize(
@@ -75,6 +75,10 @@ NPX_GITHUB = {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-git
 def docker(*options, after=(), **entry):
     image = "ghcr.io/github/github-mcp-server"
     return {"command": "docker", "args": ["run", "-i", "--rm", *options, image, *after], **entry}
+
+
+def gitlab(*args, **entry):
+    return {"command": "npx", "args": ["@zereight/mcp-gitlab@2.3.22", *args], **entry}
 
 
 def bridge(header):
@@ -133,6 +137,17 @@ def bridge(header):
         (bridge("X-MCP-Readonly: true"), False),
         (bridge("x-mcp-readonly:true"), False),
         (bridge("X-MCP-Readonly: false"), True),
+        # A variable is not a header.
+        ({**bridge("X-Other: 1"), "env": {"X-MCP-Readonly": "true"}}, True),
+        # GitLab's old switch takes only "true", and is on whatever the permission mode says.
+        (gitlab(env={"GITLAB_READ_ONLY_MODE": "1"}), True),
+        (gitlab(env={"GITLAB_READ_ONLY_MODE": "true"}), False),
+        (gitlab("--permission-mode", "full", env={"GITLAB_READ_ONLY_MODE": "true"}), False),
+        (gitlab("--permission-mode=full", env={"GITLAB_PERMISSION_MODE": "readonly"}), True),
+        (gitlab(env={"GITLAB_PERMISSION_MODE": "readonly"}), False),
+        ({"command": "bash", "args": ["-c", "npx -y @modelcontextprotocol/server-github"]}, True),
+        ({"command": "sh", "args": ["-lc", "github-mcp-server stdio --read-only"]}, False),
+        ({"command": "docker", "args": ["run", "docker.io/mcp/github"]}, True),
         # Only the path selects the read-only endpoint.
         ({"url": HOSTED["url"] + "#/readonly"}, True),
         ({"url": HOSTED["url"] + "?x=/readonly"}, True),

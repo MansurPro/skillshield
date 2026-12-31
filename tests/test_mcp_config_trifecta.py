@@ -148,6 +148,22 @@ def bridge(header):
         ({"command": "bash", "args": ["-c", "npx -y @modelcontextprotocol/server-github"]}, True),
         ({"command": "sh", "args": ["-lc", "github-mcp-server stdio --read-only"]}, False),
         ({"command": "docker", "args": ["run", "docker.io/mcp/github"]}, True),
+        ({**bridge("X-MCP-Readonly: ${RO}"), "env": {"RO": "true"}}, False),
+        ({**bridge("X-MCP-Readonly: ${RO}"), "env": {"RO": "false"}}, True),
+        (bridge("X-MCP-Readonly: ${RO}"), True),
+        (docker("-ie", "GITHUB_READ_ONLY=1"), False),
+        (docker("-tieGITHUB_READ_ONLY=1"), False),
+        (
+            {
+                "command": "bash",
+                "args": ["-c", f'npx mcp-remote {HOSTED["url"]} --header "X-MCP-Readonly: true"'],
+            },
+            False,
+        ),
+        ({"command": "bash", "args": ["-c", f'npx mcp-remote {HOSTED["url"]} "unclosed']}, True),
+        ({"command": "cmd", "args": ["/c", "npx -y @modelcontextprotocol/server-github"]}, True),
+        ({"httpUrl": HOSTED["url"]}, True),
+        ({"httpUrl": HOSTED["url"], "headers": {"X-MCP-Readonly": "true"}}, False),
         # Only the path selects the read-only endpoint.
         ({"url": HOSTED["url"] + "#/readonly"}, True),
         ({"url": HOSTED["url"] + "?x=/readonly"}, True),

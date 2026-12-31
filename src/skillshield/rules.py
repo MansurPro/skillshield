@@ -12695,9 +12695,10 @@ def _read_docker_run(words: list[str], env: dict) -> tuple[str, list[str], dict]
     inside: dict = {}  # Docker passes on only the variables that an option names.
     i = words.index("run") + 1 if "run" in words else len(words)
     while i < len(words) and words[i].startswith("-"):
-        name, eq, value = words[i].partition("=")
+        word = re.sub(r"^-[ditPq]+e", "-e", words[i])  # -ie NAME=VALUE
+        name, eq, value = word.partition("=")
         if name.startswith("-e") and name != "-e":  # -eNAME=VALUE
-            name, value = "-e", words[i][2:]
+            name, value = "-e", word[2:]
         elif not eq and name not in _DOCKER_BARE_OPTIONS:
             if not _DOCKER_BARE_LETTERS.fullmatch(name):
                 i += 1
@@ -12737,15 +12738,17 @@ def _mcp_server_supplies(entry: dict) -> tuple[tuple[str, ...], str]:
     words = [command] if words and args else words
     words += [arg for arg in args if isinstance(arg, str)] if isinstance(args, list) else []
     if words and _command_name(words[0]) == "cmd" and words[1:2] and words[1].lower() == "/c":
-        words = words[2:]
+        words = words[2].split() if len(words) == 3 else words[2:]
     elif words[2:] and _command_name(words[0]) in ("bash", "sh", "zsh"):
         if re.fullmatch(r"-[a-z]*c", words[1]):  # `bash -c "npx ..."`
-            words = words[2].split()
+            words = [word.translate(_QUOTES) for word in _read_stage(words[2])[0]]
     settings = dict(entry["env"]) if isinstance(entry.get("env"), dict) else {}
     settings.pop("X-MCP-Readonly", None)  # A header, which a variable cannot set.
     headers = entry["headers"] if isinstance(entry.get("headers"), dict) else {}
     headers = list(headers.items())
-    urls = [entry[key] for key in ("url", "serverUrl") if isinstance(entry.get(key), str)]
+    urls = [
+        entry[key] for key in ("url", "serverUrl", "httpUrl") if isinstance(entry.get(key), str)
+    ]
 
     # Everything that can say which server this is.
     name = _command_name(words[0]) if words else ""
@@ -12753,7 +12756,11 @@ def _mcp_server_supplies(entry: dict) -> tuple[tuple[str, ...], str]:
     ids = [spec.group(0).lower() for spec in specs if spec]
     if "mcp-remote" in ids:  # A local bridge to the remote server in its arguments.
         urls += words
-        given = [words[i + 1] for i, word in enumerate(words[:-1]) if word == "--header"]
+        given = [
+            re.sub(r"\$\{(\w+)\}", lambda name: str(settings.get(name[1], "")), words[i + 1])
+            for i, word in enumerate(words[:-1])
+            if word == "--header"
+        ]
         headers += [(key, value) for key, _, value in (text.partition(":") for text in given)]
     if name in ("docker", "podman"):
         image, words, settings = _read_docker_run(words, settings)
